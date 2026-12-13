@@ -25,6 +25,7 @@ jobs:
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
       - run: ./gradlew :webApp:wasmJsBrowserDistribution --no-configuration-cache
+      - run: sed -i "s|src=\"snake.js\"|src=\"snake.js?v=${{ github.sha }}\"|" webApp/build/dist/wasmJs/productionExecutable/index.html
       - uses: actions/upload-pages-artifact@v3
         with:
           path: webApp/build/dist/wasmJs/productionExecutable
