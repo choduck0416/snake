@@ -9,5 +9,12 @@
     </style>
     <script type="application/javascript" src="snake.js"></script>
 </head>
-<body></body>
+<body>
+<script>
+    const focusGame = setInterval(() => {
+        const target = document.querySelector('[tabindex]');
+        if (target) { target.focus(); clearInterval(focusGame); }
+    }, 100);
+</script>
+</body>
 </html>

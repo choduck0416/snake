@@ -17,8 +17,8 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
 object LeaderboardConfig {
-    const val URL = ""
-    const val KEY = ""
+    const val URL = "https://iifarqpetsqvltpgdptm.supabase.co"
+    const val KEY = "sb_publishable_icHHzep_LIv5tpnJocK0bQ_foIaYyO4"
 }
 
 @Serializable

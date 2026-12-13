@@ -9,6 +9,8 @@ create index scores_rank_idx on public.scores (score desc, created_at asc);
 
 alter table public.scores enable row level security;
 
+grant select, insert on public.scores to anon;
+
 create policy "anyone can read scores"
     on public.scores for select
     to anon
