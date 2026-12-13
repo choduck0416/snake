@@ -5,6 +5,7 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
@@ -75,6 +76,10 @@ private val Logo = listOf(
     "|____/|_| \\_/_/   \\_\\_|\\_\\_____|",
 )
 
+private class ScreenShape {
+    var portrait = false
+}
+
 private enum class Screen { MENU, GAME, NAME, BOARD }
 
 private enum class Action { UP, DOWN, LEFT, RIGHT, NEXT, OK, BACK, PAUSE, RETRY }
@@ -104,6 +109,7 @@ fun App() {
     var cursorOn by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
     val nameFocus = remember { FocusRequester() }
+    val shape = remember { ScreenShape() }
 
     fun redraw() { frame++ }
 
@@ -123,7 +129,7 @@ fun App() {
     }
 
     fun startGame() {
-        game.reset()
+        if (shape.portrait) game.reset(16, 24) else game.reset(24, 16)
         screen = Screen.GAME
     }
 
@@ -145,10 +151,11 @@ fun App() {
                 game.status == Status.OVER -> when (a) {
                     Action.OK -> if (game.score > 0 && leaderboard.enabled) screen = Screen.NAME else startGame()
                     Action.RETRY -> startGame()
-                    Action.BACK -> screen = Screen.MENU
+                    Action.BACK, Action.LEFT -> screen = Screen.MENU
                     else -> Unit
                 }
                 else -> when (a) {
+                    Action.OK -> game.togglePause()
                     Action.UP -> game.turn(Dir.UP)
                     Action.DOWN -> game.turn(Dir.DOWN)
                     Action.LEFT -> game.turn(Dir.LEFT)
@@ -265,7 +272,11 @@ fun App() {
                 Screen.BOARD -> boardScreen(board, mine, cursor)
             }
         }
-        TerminalText(text, ConsoleText)
+        BoxWithConstraints {
+            shape.portrait = maxHeight > maxWidth
+            if (shape.portrait) TerminalText(text, ConsoleText, fitCols = 40, fitRows = 34)
+            else TerminalText(text, ConsoleText)
+        }
     }
 }
 
@@ -284,7 +295,7 @@ private fun menuScreen(bootShown: Int, index: Int, cursor: String) = buildAnnota
         if (i == index) append("     > $item\n") else dim("       $item\n")
     }
     append("\n\n")
-    dim("  UP/DOWN/TAB: SELECT   ENTER: OK\n\n")
+    dim("  TAB/SWIPE: SELECT   ENTER/TAP: OK\n\n")
     append("> $cursor")
 }
 
@@ -293,9 +304,9 @@ private fun gameScreen(game: SnakeGame, online: Boolean, cursor: String) = build
     val head = game.snake.first()
 
     prompt()
-    append("  SCORE: ${game.score.toString().padStart(4, '0')}")
-    append("    HIGH: ${game.highScore.toString().padStart(4, '0')}")
-    append("    SPEED: ${(140 - game.tickMillis) / 2 + 1}\n")
+    append(" SCORE ${game.score.toString().padStart(4, '0')}")
+    append("  HIGH ${game.highScore.toString().padStart(4, '0')}")
+    append("  SPEED ${(140 - game.tickMillis) / 2 + 1}\n")
 
     val edge = "+" + "-".repeat(game.width * 2) + "+\n"
     dim(edge)
@@ -318,13 +329,19 @@ private fun gameScreen(game: SnakeGame, online: Boolean, cursor: String) = build
     append("\n")
 
     when (game.status) {
-        Status.READY -> append("> PRESS ARROW / WASD TO START  $cursor")
-        Status.RUNNING -> append("> MOVE: ARROWS/WASD   PAUSE: SPACE  $cursor")
-        Status.PAUSED -> append("> *** PAUSED ***  SPACE: RESUME   ESC: MENU  $cursor")
+        Status.READY -> append("> ARROWS/WASD/SWIPE TO START $cursor")
+        Status.RUNNING -> append("> PAUSE: SPACE / TAP  $cursor")
+        Status.PAUSED -> {
+            append("> *** PAUSED ***\n")
+            dim("  SPACE/TAP: RESUME   ESC: MENU  ")
+            append(cursor)
+        }
         Status.OVER -> {
             withStyle(SpanStyle(color = Danger)) { append("> GAME OVER  ") }
-            if (game.score > 0 && online) append("ENTER: SAVE SCORE   R: RETRY   ESC: MENU  $cursor")
-            else append("ENTER/R: RETRY   ESC: MENU  $cursor")
+            if (game.score > 0 && online) append("ENTER/TAP: SAVE  R: RETRY\n")
+            else append("ENTER/TAP/R: RETRY\n")
+            dim("  ESC / SWIPE LEFT: MENU  ")
+            append(cursor)
         }
     }
 }
@@ -333,9 +350,11 @@ private fun nameScreen(score: Int, name: String, cursor: String) = buildAnnotate
     prompt()
     append("  NEW RECORD\n\n")
     append("  SCORE: ${score.toString().padStart(4, '0')}\n\n")
-    dim("  ENTER YOUR NAME (A-Z, 0-9, _ -, MAX ${Leaderboard.MAX_NAME})\n\n")
+    dim("  ENTER YOUR NAME\n")
+    dim("  A-Z 0-9 _ -  MAX ${Leaderboard.MAX_NAME}\n\n")
     append("  NAME: $name$cursor\n\n\n")
-    dim("  ENTER: SAVE   ESC: SKIP")
+    dim("  ENTER: SAVE   ESC: SKIP\n")
+    dim("  MOBILE: TAP TO OPEN KEYBOARD")
 }
 
 private fun boardScreen(state: BoardState, mine: ScoreEntry?, cursor: String) = buildAnnotatedString {
@@ -343,9 +362,9 @@ private fun boardScreen(state: BoardState, mine: ScoreEntry?, cursor: String) = 
     append("  === LEADERBOARD ===\n\n")
     when (state) {
         BoardState.Loading -> append("  LOADING...\n")
-        BoardState.Disabled -> withStyle(SpanStyle(color = Danger)) { append("  ONLINE RANKING IS NOT CONFIGURED\n") }
+        BoardState.Disabled -> withStyle(SpanStyle(color = Danger)) { append("  RANKING NOT CONFIGURED\n") }
         is BoardState.Error -> withStyle(SpanStyle(color = Danger)) {
-            append("  CONNECTION FAILED: ${state.message.take(40)}\n")
+            append("  CONNECTION FAILED\n  ${state.message.take(34)}\n")
         }
         is BoardState.Loaded -> {
             dim("  RANK  NAME            SCORE\n")
@@ -364,6 +383,6 @@ private fun boardScreen(state: BoardState, mine: ScoreEntry?, cursor: String) = 
         }
     }
     append("\n\n")
-    dim("  ENTER/ESC: MENU   R: PLAY\n\n")
+    dim("  ENTER/ESC/TAP: MENU   R: PLAY\n\n")
     append("> $cursor")
 }

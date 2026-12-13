@@ -1,6 +1,7 @@
 package org.example.snake
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -16,46 +17,67 @@ import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 
 @Composable
-fun TerminalText(text: AnnotatedString, style: TextStyle, modifier: Modifier = Modifier) {
+fun TerminalText(
+    text: AnnotatedString,
+    style: TextStyle,
+    modifier: Modifier = Modifier,
+    fitCols: Int = 52,
+    fitRows: Int = 28,
+) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
-    val glyphs = remember(style) { HashMap<Pair<Char, Color>, TextLayoutResult>() }
 
-    val cell = remember(style) { measurer.measure("0", style).size }
-    val cellW = cell.width.toFloat()
-    val cellH = with(density) { style.lineHeight.toPx() }
+    BoxWithConstraints(modifier) {
+        val baseCell = remember(style) { measurer.measure("0", style).size }
+        val baseLine = with(density) { style.lineHeight.toPx() }
+        val scale = minOf(
+            constraints.maxWidth / (fitCols * baseCell.width.toFloat()),
+            constraints.maxHeight / (fitRows * baseLine),
+            2f,
+        )
+        val scaled = remember(style, scale) {
+            style.copy(
+                fontSize = style.fontSize * scale,
+                lineHeight = style.lineHeight * scale,
+                shadow = style.shadow?.let { it.copy(blurRadius = it.blurRadius * scale) },
+            )
+        }
+        val glyphs = remember(scaled) { HashMap<Pair<Char, Color>, TextLayoutResult>() }
+        val cellW = baseCell.width * scale
+        val cellH = baseLine * scale
 
-    val colors = Array(text.length) { style.color }
-    for (span in text.spanStyles) {
-        val c = span.item.color
-        if (c != Color.Unspecified) for (i in span.start until span.end) colors[i] = c
-    }
-    val lines = text.text.split('\n')
-    val cols = lines.maxOf { it.length }
+        val colors = Array(text.length) { style.color }
+        for (span in text.spanStyles) {
+            val c = span.item.color
+            if (c != Color.Unspecified) for (i in span.start until span.end) colors[i] = c
+        }
+        val lines = text.text.split('\n')
+        val cols = lines.maxOf { it.length }
 
-    val width = with(density) { (cols * cellW).toDp() }
-    val height = with(density) { (lines.size * cellH).toDp() }
+        val width = with(density) { (cols * cellW).toDp() }
+        val height = with(density) { (lines.size * cellH).toDp() }
 
-    Canvas(modifier.size(width, height)) {
-        var index = 0
-        lines.forEachIndexed { row, line ->
-            line.forEachIndexed { col, ch ->
-                val color = colors[index + col]
-                val topLeft = Offset(col * cellW, row * cellH)
-                when (ch) {
-                    ' ' -> Unit
-                    '█' -> drawRect(color, topLeft, Size(cellW, cellH))
-                    else -> {
-                        val glyph = glyphs.getOrPut(ch to color) {
-                            measurer.measure(ch.toString(), style.copy(color = color))
+        Canvas(Modifier.size(width, height)) {
+            var index = 0
+            lines.forEachIndexed { row, line ->
+                line.forEachIndexed { col, ch ->
+                    val color = colors[index + col]
+                    val topLeft = Offset(col * cellW, row * cellH)
+                    when (ch) {
+                        ' ' -> Unit
+                        '█' -> drawRect(color, topLeft, Size(cellW, cellH))
+                        else -> {
+                            val glyph = glyphs.getOrPut(ch to color) {
+                                measurer.measure(ch.toString(), scaled.copy(color = color))
+                            }
+                            val x = topLeft.x + (cellW - glyph.size.width) / 2
+                            val y = topLeft.y + (cellH - glyph.size.height) / 2
+                            drawText(glyph, topLeft = Offset(x, y))
                         }
-                        val x = topLeft.x + (cellW - glyph.size.width) / 2
-                        val y = topLeft.y + (cellH - glyph.size.height) / 2
-                        drawText(glyph, topLeft = Offset(x, y))
                     }
                 }
+                index += line.length + 1
             }
-            index += line.length + 1
         }
     }
 }

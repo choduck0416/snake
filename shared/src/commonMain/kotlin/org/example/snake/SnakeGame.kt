@@ -13,10 +13,12 @@ enum class Dir(val dx: Int, val dy: Int) {
 enum class Status { READY, RUNNING, PAUSED, OVER }
 
 class SnakeGame(
-    val width: Int = 24,
-    val height: Int = 16,
+    width: Int = 24,
+    height: Int = 16,
     private val random: Random = Random.Default,
 ) {
+    var width = width; private set
+    var height = height; private set
     var snake: List<Cell> = emptyList(); private set
     var food: Cell = Cell(0, 0); private set
     var dir: Dir = Dir.RIGHT; private set
@@ -28,7 +30,9 @@ class SnakeGame(
 
     init { reset() }
 
-    fun reset() {
+    fun reset(width: Int = this.width, height: Int = this.height) {
+        this.width = width
+        this.height = height
         val cy = height / 2
         snake = listOf(Cell(4, cy), Cell(3, cy), Cell(2, cy))
         dir = Dir.RIGHT
