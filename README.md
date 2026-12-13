@@ -2,6 +2,10 @@
 
 Console-style snake game built with Compose Multiplatform.
 
+## Play
+
+https://choduck0416.github.io/snake/
+
 ## Run
 
 ```

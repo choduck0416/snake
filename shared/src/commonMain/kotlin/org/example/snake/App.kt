@@ -4,11 +4,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -117,13 +115,18 @@ fun App() {
             .safeContentPadding()
             .padding(16.dp),
     ) {
-        val screen = remember(frame, cursorOn) { renderScreen(game, cursorOn) }
-        Column {
-            BasicText(BootLines.take(bootShown).joinToString("\n"), style = ConsoleText.copy(color = Dim))
-            if (bootShown >= BootLines.size) {
-                BasicText(screen, style = ConsoleText)
+        val screen = remember(frame, cursorOn, bootShown) {
+            buildAnnotatedString {
+                withStyle(SpanStyle(color = Dim)) {
+                    append(BootLines.take(bootShown).joinToString("\n"))
+                }
+                if (bootShown >= BootLines.size) {
+                    append("\n")
+                    append(renderScreen(game, cursorOn))
+                }
             }
         }
+        TerminalText(screen, ConsoleText)
     }
 }
 
