@@ -12,7 +12,7 @@ Console-style snake game built with Compose Multiplatform.
 
 | Key | Action |
 | --- | --- |
-| Arrows / WASD | Move |
+| → ← ↑ ↓  / WASD | Move |
 | Space | Pause |
 | Enter / R | Restart |
 
