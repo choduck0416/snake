@@ -3,12 +3,18 @@ package org.example.snake
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeContentPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -16,19 +22,25 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 private val Bg = Color(0xFF0A0F0A)
@@ -52,26 +64,120 @@ private val BootLines = listOf(
     "",
 )
 
+private val Logo = listOf(
+    " ____  _   _    _    _  _______ ",
+    "/ ___|| \\ | |  / \\  | |/ / ____|",
+    "\\___ \\|  \\| | / _ \\ | ' /|  _|  ",
+    " ___) | |\\  |/ ___ \\| . \\| |___ ",
+    "|____/|_| \\_/_/   \\_\\_|\\_\\_____|",
+)
+
+private enum class Screen { MENU, GAME, NAME, BOARD }
+
+private enum class Action { UP, DOWN, LEFT, RIGHT, NEXT, OK, BACK, PAUSE, RETRY }
+
+private sealed interface BoardState {
+    data object Loading : BoardState
+    data object Disabled : BoardState
+    data class Error(val message: String) : BoardState
+    data class Loaded(val entries: List<ScoreEntry>) : BoardState
+}
+
 @Composable
 @Preview
 fun App() {
     val game = remember { SnakeGame() }
+    val leaderboard = remember { Leaderboard() }
+    val scope = rememberCoroutineScope()
+
+    var screen by remember { mutableStateOf(Screen.MENU) }
+    var menuIndex by remember { mutableStateOf(0) }
+    var name by remember { mutableStateOf("") }
+    var board by remember { mutableStateOf<BoardState>(BoardState.Loading) }
+    var mine by remember { mutableStateOf<ScoreEntry?>(null) }
+
     var frame by remember { mutableStateOf(0) }
     var bootShown by remember { mutableStateOf(0) }
     var cursorOn by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
+    val nameFocus = remember { FocusRequester() }
 
     fun redraw() { frame++ }
 
+    fun openBoard(submit: ScoreEntry? = null) {
+        screen = Screen.BOARD
+        mine = submit
+        if (!leaderboard.enabled) { board = BoardState.Disabled; return }
+        board = BoardState.Loading
+        scope.launch {
+            board = try {
+                if (submit != null) leaderboard.submit(submit)
+                BoardState.Loaded(leaderboard.top())
+            } catch (e: Exception) {
+                BoardState.Error(e.message ?: "unknown error")
+            }
+        }
+    }
+
+    fun startGame() {
+        game.reset()
+        screen = Screen.GAME
+    }
+
+    fun submitName() {
+        val clean = Leaderboard.cleanName(name)
+        if (clean.isEmpty()) return
+        name = clean
+        openBoard(ScoreEntry(clean, game.score))
+    }
+
+    fun onAction(a: Action) {
+        when (screen) {
+            Screen.MENU -> when (a) {
+                Action.UP, Action.DOWN, Action.NEXT -> menuIndex = 1 - menuIndex
+                Action.OK -> if (menuIndex == 0) startGame() else openBoard()
+                else -> Unit
+            }
+            Screen.GAME -> when {
+                game.status == Status.OVER -> when (a) {
+                    Action.OK -> if (game.score > 0 && leaderboard.enabled) screen = Screen.NAME else startGame()
+                    Action.RETRY -> startGame()
+                    Action.BACK -> screen = Screen.MENU
+                    else -> Unit
+                }
+                else -> when (a) {
+                    Action.UP -> game.turn(Dir.UP)
+                    Action.DOWN -> game.turn(Dir.DOWN)
+                    Action.LEFT -> game.turn(Dir.LEFT)
+                    Action.RIGHT -> game.turn(Dir.RIGHT)
+                    Action.PAUSE -> game.togglePause()
+                    Action.BACK -> if (game.status == Status.PAUSED) screen = Screen.MENU else game.togglePause()
+                    else -> Unit
+                }
+            }
+            Screen.NAME -> when (a) {
+                Action.OK -> submitName()
+                Action.BACK -> screen = Screen.MENU
+                else -> Unit
+            }
+            Screen.BOARD -> when (a) {
+                Action.OK, Action.BACK -> screen = Screen.MENU
+                Action.RETRY -> startGame()
+                else -> Unit
+            }
+        }
+        redraw()
+    }
+
     LaunchedEffect(Unit) {
-        focus.requestFocus()
         while (bootShown < BootLines.size) { delay(220); bootShown++ }
     }
     LaunchedEffect(Unit) {
         while (true) { delay(500); cursorOn = !cursorOn }
     }
-    LaunchedEffect(Unit) {
-        while (true) {
+    LaunchedEffect(screen) {
+        focus.requestFocus()
+        while (screen == Screen.GAME) {
             delay(game.tickMillis)
             if (game.status == Status.RUNNING) { game.tick(); redraw() }
         }
@@ -85,65 +191,112 @@ fun App() {
             .focusable()
             .onPreviewKeyEvent { e ->
                 if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                when (e.key) {
-                    Key.DirectionUp, Key.W -> game.turn(Dir.UP)
-                    Key.DirectionDown, Key.S -> game.turn(Dir.DOWN)
-                    Key.DirectionLeft, Key.A -> game.turn(Dir.LEFT)
-                    Key.DirectionRight, Key.D -> game.turn(Dir.RIGHT)
-                    Key.Spacebar, Key.P -> game.togglePause()
-                    Key.Enter, Key.R -> if (game.status == Status.OVER) game.reset()
-                    else -> return@onPreviewKeyEvent false
+                if (screen == Screen.NAME && e.key != Key.Enter && e.key != Key.NumPadEnter && e.key != Key.Escape) {
+                    name = when (e.key) {
+                        Key.Backspace -> name.dropLast(1)
+                        else -> Leaderboard.cleanName(name + e.utf16CodePoint.toChar())
+                    }
+                    return@onPreviewKeyEvent true
                 }
-                redraw()
+                val action = when (e.key) {
+                    Key.Enter, Key.NumPadEnter -> Action.OK
+                    Key.Escape -> Action.BACK
+                    else -> when (e.key) {
+                        Key.DirectionUp, Key.W -> Action.UP
+                        Key.DirectionDown, Key.S -> Action.DOWN
+                        Key.DirectionLeft, Key.A -> Action.LEFT
+                        Key.DirectionRight, Key.D -> Action.RIGHT
+                        Key.Tab -> if (e.isShiftPressed) Action.UP else Action.NEXT
+                        Key.Spacebar -> if (screen == Screen.GAME) Action.PAUSE else Action.OK
+                        Key.P -> Action.PAUSE
+                        Key.R -> Action.RETRY
+                        else -> null
+                    }
+                } ?: return@onPreviewKeyEvent false
+                onAction(action)
                 true
+            }
+            .pointerInput(Unit) {
+                detectTapGestures {
+                    if (screen == Screen.NAME) nameFocus.requestFocus() else onAction(Action.OK)
+                }
             }
             .pointerInput(Unit) {
                 var total = Offset.Zero
                 detectDragGestures(
                     onDragStart = { total = Offset.Zero },
                     onDragEnd = {
-                        if (game.status == Status.OVER) game.reset()
-                        else if (abs(total.x) > abs(total.y)) {
-                            game.turn(if (total.x > 0) Dir.RIGHT else Dir.LEFT)
-                        } else {
-                            game.turn(if (total.y > 0) Dir.DOWN else Dir.UP)
-                        }
-                        redraw()
+                        onAction(
+                            if (abs(total.x) > abs(total.y)) {
+                                if (total.x > 0) Action.RIGHT else Action.LEFT
+                            } else {
+                                if (total.y > 0) Action.DOWN else Action.UP
+                            }
+                        )
                     },
                 ) { _, drag -> total += drag }
             }
             .safeContentPadding()
             .padding(16.dp),
     ) {
-        val screen = remember(frame, cursorOn, bootShown) {
-            buildAnnotatedString {
-                withStyle(SpanStyle(color = Dim)) {
-                    append(BootLines.take(bootShown).joinToString("\n"))
-                }
-                if (bootShown >= BootLines.size) {
-                    append("\n")
-                    append(renderScreen(game, cursorOn))
-                }
+        if (screen == Screen.NAME) BasicTextField(
+            value = name,
+            onValueChange = { name = Leaderboard.cleanName(it) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.None,
+                autoCorrectEnabled = false,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(onDone = { onAction(Action.OK) }),
+            modifier = Modifier.size(1.dp).alpha(0f).focusRequester(nameFocus),
+        )
+
+        val text = remember(frame, cursorOn, bootShown, screen, menuIndex, name, board) {
+            val cursor = if (cursorOn) "█" else " "
+            when (screen) {
+                Screen.MENU -> menuScreen(bootShown, menuIndex, cursor)
+                Screen.GAME -> gameScreen(game, leaderboard.enabled, cursor)
+                Screen.NAME -> nameScreen(game.score, name, cursor)
+                Screen.BOARD -> boardScreen(board, mine, cursor)
             }
         }
-        TerminalText(screen, ConsoleText)
+        TerminalText(text, ConsoleText)
     }
 }
 
-private fun renderScreen(game: SnakeGame, cursorOn: Boolean) = buildAnnotatedString {
+private fun AnnotatedString.Builder.dim(s: String) = withStyle(SpanStyle(color = Dim)) { append(s) }
+
+private fun AnnotatedString.Builder.prompt() = append("C:\\GAMES> snake.exe\n\n")
+
+private fun menuScreen(bootShown: Int, index: Int, cursor: String) = buildAnnotatedString {
+    dim(BootLines.take(bootShown).joinToString("\n"))
+    if (bootShown < BootLines.size) return@buildAnnotatedString
+    append("\n")
+    prompt()
+    Logo.forEach { append("  $it\n") }
+    append("\n\n")
+    listOf("START GAME", "LEADERBOARD").forEachIndexed { i, item ->
+        if (i == index) append("     > $item\n") else dim("       $item\n")
+    }
+    append("\n\n")
+    dim("  UP/DOWN/TAB: SELECT   ENTER: OK\n\n")
+    append("> $cursor")
+}
+
+private fun gameScreen(game: SnakeGame, online: Boolean, cursor: String) = buildAnnotatedString {
     val body = game.snake.toHashSet()
     val head = game.snake.first()
-    val cursor = if (cursorOn) "█" else " "
 
-    append("C:\\GAMES> snake.exe\n\n")
+    prompt()
     append("  SCORE: ${game.score.toString().padStart(4, '0')}")
     append("    HIGH: ${game.highScore.toString().padStart(4, '0')}")
     append("    SPEED: ${(140 - game.tickMillis) / 2 + 1}\n")
 
     val edge = "+" + "-".repeat(game.width * 2) + "+\n"
-    withStyle(SpanStyle(color = Dim)) { append(edge) }
+    dim(edge)
     for (y in 0 until game.height) {
-        withStyle(SpanStyle(color = Dim)) { append("|") }
+        dim("|")
         for (x in 0 until game.width) {
             val c = Cell(x, y)
             when {
@@ -155,18 +308,58 @@ private fun renderScreen(game: SnakeGame, cursorOn: Boolean) = buildAnnotatedStr
                 else -> withStyle(SpanStyle(color = Dim.copy(alpha = 0.35f))) { append(" .") }
             }
         }
-        withStyle(SpanStyle(color = Dim)) { append("|\n") }
+        dim("|\n")
     }
-    withStyle(SpanStyle(color = Dim)) { append(edge) }
+    dim(edge)
     append("\n")
 
     when (game.status) {
         Status.READY -> append("> PRESS ARROW / WASD TO START  $cursor")
         Status.RUNNING -> append("> MOVE: ARROWS/WASD   PAUSE: SPACE  $cursor")
-        Status.PAUSED -> append("> *** PAUSED ***  SPACE TO RESUME  $cursor")
+        Status.PAUSED -> append("> *** PAUSED ***  SPACE: RESUME   ESC: MENU  $cursor")
         Status.OVER -> {
             withStyle(SpanStyle(color = Danger)) { append("> GAME OVER  ") }
-            append("ENTER/R TO RESTART  $cursor")
+            if (game.score > 0 && online) append("ENTER: SAVE SCORE   R: RETRY   ESC: MENU  $cursor")
+            else append("ENTER/R: RETRY   ESC: MENU  $cursor")
         }
     }
+}
+
+private fun nameScreen(score: Int, name: String, cursor: String) = buildAnnotatedString {
+    prompt()
+    append("  NEW RECORD\n\n")
+    append("  SCORE: ${score.toString().padStart(4, '0')}\n\n")
+    dim("  ENTER YOUR NAME (A-Z, 0-9, _ -, MAX ${Leaderboard.MAX_NAME})\n\n")
+    append("  NAME: $name$cursor\n\n\n")
+    dim("  ENTER: SAVE   ESC: SKIP")
+}
+
+private fun boardScreen(state: BoardState, mine: ScoreEntry?, cursor: String) = buildAnnotatedString {
+    prompt()
+    append("  === LEADERBOARD ===\n\n")
+    when (state) {
+        BoardState.Loading -> append("  LOADING...\n")
+        BoardState.Disabled -> withStyle(SpanStyle(color = Danger)) { append("  ONLINE RANKING IS NOT CONFIGURED\n") }
+        is BoardState.Error -> withStyle(SpanStyle(color = Danger)) {
+            append("  CONNECTION FAILED: ${state.message.take(40)}\n")
+        }
+        is BoardState.Loaded -> {
+            dim("  RANK  NAME            SCORE\n")
+            dim("  ----  ------------    -----\n")
+            if (state.entries.isEmpty()) append("  NO RECORDS YET\n")
+            var highlighted = false
+            state.entries.forEachIndexed { i, e ->
+                val line = "  ${(i + 1).toString().padStart(4)}  ${e.name.padEnd(Leaderboard.MAX_NAME)}    ${e.score.toString().padStart(5)}\n"
+                if (!highlighted && e == mine) {
+                    highlighted = true
+                    withStyle(SpanStyle(color = Food)) { append(line) }
+                } else {
+                    append(line)
+                }
+            }
+        }
+    }
+    append("\n\n")
+    dim("  ENTER/ESC: MENU   R: PLAY\n\n")
+    append("> $cursor")
 }
