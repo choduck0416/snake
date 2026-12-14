@@ -12,10 +12,13 @@ enum class Dir(val dx: Int, val dy: Int) {
 
 enum class Status { READY, RUNNING, PAUSED, OVER }
 
+enum class Rage { NONE, WARNING, ACTIVE }
+
 class SnakeGame(
     width: Int = 24,
     height: Int = 16,
     private val random: Random = Random.Default,
+    private val rageChance: Int = 100,
 ) {
     var width = width; private set
     var height = height; private set
@@ -23,8 +26,12 @@ class SnakeGame(
     var food: Cell = Cell(0, 0); private set
     var dir: Dir = Dir.RIGHT; private set
     var status: Status = Status.READY; private set
-    var score: Int = 0; private set
+    var score: Int = 0; internal set
     var highScore: Int = 0; private set
+    var rage: Rage = Rage.NONE; private set
+
+    private var rageLeft = 0L
+    private var rageCooldown = 0L
 
     private val pending = ArrayDeque<Dir>()
 
@@ -38,6 +45,9 @@ class SnakeGame(
         dir = Dir.RIGHT
         pending.clear()
         score = 0
+        rage = Rage.NONE
+        rageLeft = 0
+        rageCooldown = 0
         status = Status.READY
         food = spawnFood()
     }
@@ -58,10 +68,15 @@ class SnakeGame(
         }
     }
 
-    val tickMillis: Long get() = (140 - score * 2).coerceAtLeast(60).toLong()
+    private val baseTickMillis: Long get() = (140 - score * 2).coerceAtLeast(60).toLong()
+
+    val speed: Int get() = ((140 - baseTickMillis) / 2 + 1).toInt()
+
+    val tickMillis: Long get() = if (rage == Rage.ACTIVE) baseTickMillis * 3 / 5 else baseTickMillis
 
     fun tick() {
         if (status != Status.RUNNING) return
+        val elapsed = tickMillis
         pending.removeFirstOrNull()?.let { dir = it }
 
         val head = snake.first()
@@ -82,10 +97,39 @@ class SnakeGame(
             if (snake.size == width * height) {
                 status = Status.OVER
                 highScore = maxOf(highScore, score)
-            } else {
-                food = spawnFood()
+                return
+            }
+            food = spawnFood()
+        }
+        updateRage(elapsed)
+    }
+
+    private fun updateRage(elapsed: Long) {
+        rageLeft -= elapsed
+        when (rage) {
+            Rage.NONE -> {
+                rageCooldown -= elapsed
+                if (speed > RAGE_MIN_SPEED && rageCooldown <= 0 && random.nextInt(rageChance) == 0) {
+                    rage = Rage.WARNING
+                    rageLeft = RAGE_WARNING_MS
+                }
+            }
+            Rage.WARNING -> if (rageLeft <= 0) {
+                rage = Rage.ACTIVE
+                rageLeft = RAGE_ACTIVE_MS
+            }
+            Rage.ACTIVE -> if (rageLeft <= 0) {
+                rage = Rage.NONE
+                rageCooldown = RAGE_COOLDOWN_MS
             }
         }
+    }
+
+    companion object {
+        const val RAGE_MIN_SPEED = 25
+        const val RAGE_WARNING_MS = 1000L
+        const val RAGE_ACTIVE_MS = 2000L
+        const val RAGE_COOLDOWN_MS = 6000L
     }
 
     private fun spawnFood(): Cell {

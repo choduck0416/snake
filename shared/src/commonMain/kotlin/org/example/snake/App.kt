@@ -52,6 +52,7 @@ private val Fg = Color(0xFF33FF66)
 private val Dim = Color(0xFF1E7A3A)
 private val Food = Color(0xFFFFCC33)
 private val Danger = Color(0xFFFF5555)
+private val Warning = Color(0xFFFF9933)
 
 private val ConsoleText = TextStyle(
     fontFamily = FontFamily.Monospace,
@@ -81,7 +82,13 @@ private class ScreenShape {
     var portrait = false
 }
 
-private enum class Screen { MENU, GAME, NAME, BOARD }
+private enum class Screen { MENU, GAME, DEAD, NAME, BOARD }
+
+private enum class DeadChoice(val label: String, val plain: String) {
+    SAVE("YES, SAVE", "SAVE"),
+    RETRY("NO, RETRY", "RETRY"),
+    MENU("NO, MENU", "MENU"),
+}
 
 private enum class Action { UP, DOWN, LEFT, RIGHT, NEXT, OK, BACK, PAUSE, RETRY }
 
@@ -104,6 +111,7 @@ fun App() {
     var name by remember { mutableStateOf("") }
     var board by remember { mutableStateOf<BoardState>(BoardState.Loading) }
     var mine by remember { mutableStateOf<ScoreEntry?>(null) }
+    var deadIndex by remember { mutableStateOf(0) }
 
     var frame by remember { mutableStateOf(0) }
     var bootShown by remember { mutableStateOf(0) }
@@ -134,6 +142,15 @@ fun App() {
         screen = Screen.GAME
     }
 
+    fun deadChoices() =
+        if (game.score > 0 && leaderboard.enabled) DeadChoice.entries
+        else listOf(DeadChoice.RETRY, DeadChoice.MENU)
+
+    fun showDeath() {
+        deadIndex = 0
+        screen = Screen.DEAD
+    }
+
     fun submitName() {
         val clean = Leaderboard.cleanName(name)
         if (clean.isEmpty()) return
@@ -149,12 +166,7 @@ fun App() {
                 else -> Unit
             }
             Screen.GAME -> when {
-                game.status == Status.OVER -> when (a) {
-                    Action.OK -> if (game.score > 0 && leaderboard.enabled) screen = Screen.NAME else startGame()
-                    Action.RETRY -> startGame()
-                    Action.BACK, Action.LEFT -> screen = Screen.MENU
-                    else -> Unit
-                }
+                game.status == Status.OVER -> if (a == Action.OK) showDeath()
                 else -> when (a) {
                     Action.OK -> game.togglePause()
                     Action.UP -> game.turn(Dir.UP)
@@ -163,6 +175,21 @@ fun App() {
                     Action.RIGHT -> game.turn(Dir.RIGHT)
                     Action.PAUSE -> game.togglePause()
                     Action.BACK -> if (game.status == Status.PAUSED) screen = Screen.MENU else game.togglePause()
+                    else -> Unit
+                }
+            }
+            Screen.DEAD -> {
+                val choices = deadChoices()
+                when (a) {
+                    Action.UP -> deadIndex = (deadIndex + choices.size - 1) % choices.size
+                    Action.DOWN, Action.NEXT -> deadIndex = (deadIndex + 1) % choices.size
+                    Action.RETRY -> startGame()
+                    Action.BACK -> screen = Screen.MENU
+                    Action.OK -> when (choices[deadIndex]) {
+                        DeadChoice.SAVE -> screen = Screen.NAME
+                        DeadChoice.RETRY -> startGame()
+                        DeadChoice.MENU -> screen = Screen.MENU
+                    }
                     else -> Unit
                 }
             }
@@ -190,7 +217,14 @@ fun App() {
         focus.requestFocus()
         while (screen == Screen.GAME) {
             delay(game.tickMillis)
-            if (game.status == Status.RUNNING) { game.tick(); redraw() }
+            if (game.status == Status.RUNNING) {
+                game.tick()
+                redraw()
+                if (game.status == Status.OVER) {
+                    delay(900)
+                    if (screen == Screen.GAME) showDeath()
+                }
+            }
         }
     }
 
@@ -264,11 +298,12 @@ fun App() {
             modifier = Modifier.size(1.dp).alpha(0f).focusRequester(nameFocus),
         )
 
-        val text = remember(frame, cursorOn, bootShown, screen, menuIndex, name, board) {
+        val text = remember(frame, cursorOn, bootShown, screen, menuIndex, deadIndex, name, board) {
             val cursor = if (cursorOn) "█" else " "
             when (screen) {
                 Screen.MENU -> menuScreen(bootShown, menuIndex, cursor)
-                Screen.GAME -> gameScreen(game, leaderboard.enabled, cursor)
+                Screen.GAME -> gameScreen(game, cursor)
+                Screen.DEAD -> deadScreen(game, deadChoices(), deadIndex, cursor)
                 Screen.NAME -> nameScreen(game.score, name, cursor)
                 Screen.BOARD -> boardScreen(board, mine, cursor)
             }
@@ -300,14 +335,16 @@ private fun menuScreen(bootShown: Int, index: Int, cursor: String) = buildAnnota
     append("> $cursor")
 }
 
-private fun gameScreen(game: SnakeGame, online: Boolean, cursor: String) = buildAnnotatedString {
+private fun gameScreen(game: SnakeGame, cursor: String) = buildAnnotatedString {
     val body = game.snake.toHashSet()
     val head = game.snake.first()
 
     prompt()
     append(" SCORE ${game.score.toString().padStart(4, '0')}")
     append("  HIGH ${game.highScore.toString().padStart(4, '0')}")
-    append("  SPEED ${(140 - game.tickMillis) / 2 + 1}\n")
+    append("  SPEED ${game.speed}")
+    if (game.rage == Rage.ACTIVE) withStyle(SpanStyle(color = Danger)) { append(" !!") }
+    append("\n")
 
     val edge = "+" + "-".repeat(game.width * 2) + "+\n"
     dim(edge)
@@ -318,7 +355,11 @@ private fun gameScreen(game: SnakeGame, online: Boolean, cursor: String) = build
             when {
                 c == head && game.status == Status.OVER ->
                     withStyle(SpanStyle(color = Danger)) { append("XX") }
-                c == head -> append("@@")
+                c == head -> when (game.rage) {
+                    Rage.NONE -> append("@@")
+                    Rage.WARNING -> withStyle(SpanStyle(color = Warning)) { append("@@") }
+                    Rage.ACTIVE -> withStyle(SpanStyle(color = Danger)) { append("@@") }
+                }
                 c in body -> append("[]")
                 c == game.food -> withStyle(SpanStyle(color = Food)) { append("<>") }
                 else -> withStyle(SpanStyle(color = Dim.copy(alpha = 0.35f))) { append(" .") }
@@ -331,20 +372,42 @@ private fun gameScreen(game: SnakeGame, online: Boolean, cursor: String) = build
 
     when (game.status) {
         Status.READY -> append("> ARROWS/WASD/SWIPE TO START $cursor")
-        Status.RUNNING -> append("> PAUSE: SPACE / TAP  $cursor")
+        Status.RUNNING -> when (game.rage) {
+            Rage.NONE -> append("> PAUSE: SPACE / TAP  $cursor")
+            Rage.WARNING -> withStyle(SpanStyle(color = Warning)) { append("> !! HEATING UP...  $cursor") }
+            Rage.ACTIVE -> withStyle(SpanStyle(color = Danger)) { append("> !!! RAGE MODE !!!  $cursor") }
+        }
         Status.PAUSED -> {
             append("> *** PAUSED ***\n")
             dim("  SPACE/TAP: RESUME   ESC: MENU  ")
             append(cursor)
         }
-        Status.OVER -> {
-            withStyle(SpanStyle(color = Danger)) { append("> GAME OVER  ") }
-            if (game.score > 0 && online) append("ENTER/TAP: SAVE  R: RETRY\n")
-            else append("ENTER/TAP/R: RETRY\n")
-            dim("  ESC / SWIPE LEFT: MENU  ")
-            append(cursor)
-        }
+        Status.OVER -> withStyle(SpanStyle(color = Danger)) { append("> GAME OVER  $cursor") }
     }
+}
+
+private fun deadScreen(game: SnakeGame, choices: List<DeadChoice>, index: Int, cursor: String) = buildAnnotatedString {
+    prompt()
+    withStyle(SpanStyle(color = Danger)) {
+        append("  +------------------------------+\n")
+        append("  |                              |\n")
+        append("  |        Y O U   D I E D       |\n")
+        append("  |                              |\n")
+        append("  +------------------------------+\n")
+    }
+    append("\n")
+    append("  SCORE  ${game.score.toString().padStart(4, '0')}")
+    append("     BEST   ${game.highScore.toString().padStart(4, '0')}\n")
+    append("  LENGTH ${game.snake.size.toString().padStart(4)}")
+    append("     SPEED  ${game.speed.toString().padStart(4)}\n\n\n")
+    if (DeadChoice.SAVE in choices) append("  SAVE YOUR SCORE?\n\n") else append("  TRY AGAIN?\n\n")
+    choices.forEachIndexed { i, choice ->
+        val label = if (DeadChoice.SAVE in choices) choice.label else choice.plain
+        if (i == index) append("     > $label\n") else dim("       $label\n")
+    }
+    append("\n\n")
+    dim("  TAB/SWIPE: SELECT   ENTER/TAP: OK\n\n")
+    append("> $cursor")
 }
 
 private fun nameScreen(score: Int, name: String, cursor: String) = buildAnnotatedString {
