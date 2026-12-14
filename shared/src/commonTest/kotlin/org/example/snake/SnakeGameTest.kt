@@ -45,7 +45,7 @@ class SnakeGameTest {
 
 class RageTest {
     private fun fastGame(chance: Int) = SnakeGame(200, 5, Random(3), rageChance = chance).apply {
-        score = 30
+        eaten = 30
         togglePause()
     }
 
@@ -91,5 +91,47 @@ class RageTest {
         assertEquals(Rage.NONE, g.rage)
         g.runFor(SnakeGame.RAGE_COOLDOWN_MS / 2)
         assertEquals(Rage.NONE, g.rage)
+    }
+}
+
+class GoldenTest {
+    @Test
+    fun eatingGoldenGivesBonusAndGrows() {
+        val g = SnakeGame(30, 9, Random(5), goldenChance = Int.MAX_VALUE)
+        g.togglePause()
+        val head = g.snake.first()
+        g.placeGolden(Cell(head.x + 1, head.y))
+        val size = g.snake.size
+        g.tick()
+        assertEquals(SnakeGame.GOLDEN_POINTS, g.score)
+        assertEquals(0, g.eaten)
+        assertEquals(size + 1, g.snake.size)
+        assertEquals(null, g.golden)
+        assertTrue(g.bonusFlash > 0)
+    }
+
+    @Test
+    fun goldenDisappearsAfterTime() {
+        val g = SnakeGame(200, 5, Random(5), goldenChance = Int.MAX_VALUE)
+        g.togglePause()
+        g.placeGolden(Cell(0, 0))
+        var t = 0L
+        while (t < SnakeGame.GOLDEN_MS - SnakeGame.GOLDEN_BLINK_MS - 200) { t += g.tickMillis; g.tick() }
+        assertTrue(g.golden != null && !g.goldenBlinking)
+        while (t < SnakeGame.GOLDEN_MS - 200) { t += g.tickMillis; g.tick() }
+        assertTrue(g.goldenBlinking)
+        while (t < SnakeGame.GOLDEN_MS + 200) { t += g.tickMillis; g.tick() }
+        assertEquals(null, g.golden)
+    }
+
+    @Test
+    fun goldenNeedsSomeFoodFirst() {
+        val g = SnakeGame(200, 5, Random(5), goldenChance = 1)
+        g.togglePause()
+        repeat(20) { g.tick() }
+        assertEquals(null, g.golden)
+        g.eaten = SnakeGame.GOLDEN_MIN_EATEN
+        g.tick()
+        assertTrue(g.golden != null)
     }
 }

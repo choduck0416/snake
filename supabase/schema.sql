@@ -1,7 +1,7 @@
 create table public.scores (
     id bigint generated always as identity primary key,
     name text not null check (name ~ '^[A-Za-z0-9_-]{1,12}$'),
-    score integer not null check (score between 1 and 384),
+    score integer not null check (score between 1 and 2000),
     created_at timestamptz not null default now()
 );
 

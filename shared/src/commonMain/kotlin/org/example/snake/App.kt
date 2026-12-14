@@ -53,6 +53,7 @@ private val Dim = Color(0xFF1E7A3A)
 private val Food = Color(0xFFFFCC33)
 private val Danger = Color(0xFFFF5555)
 private val Warning = Color(0xFFFF9933)
+private val Gold = Color(0xFFFFE14D)
 
 private val ConsoleText = TextStyle(
     fontFamily = FontFamily.Monospace,
@@ -302,7 +303,7 @@ fun App() {
             val cursor = if (cursorOn) "█" else " "
             when (screen) {
                 Screen.MENU -> menuScreen(bootShown, menuIndex, cursor)
-                Screen.GAME -> gameScreen(game, cursor)
+                Screen.GAME -> gameScreen(game, cursorOn, cursor)
                 Screen.DEAD -> deadScreen(game, deadChoices(), deadIndex, cursor)
                 Screen.NAME -> nameScreen(game.score, name, cursor)
                 Screen.BOARD -> boardScreen(board, mine, cursor)
@@ -335,7 +336,7 @@ private fun menuScreen(bootShown: Int, index: Int, cursor: String) = buildAnnota
     append("> $cursor")
 }
 
-private fun gameScreen(game: SnakeGame, cursor: String) = buildAnnotatedString {
+private fun gameScreen(game: SnakeGame, blinkOn: Boolean, cursor: String) = buildAnnotatedString {
     val body = game.snake.toHashSet()
     val head = game.snake.first()
 
@@ -362,6 +363,8 @@ private fun gameScreen(game: SnakeGame, cursor: String) = buildAnnotatedString {
                 }
                 c in body -> append("[]")
                 c == game.food -> withStyle(SpanStyle(color = Food)) { append("<>") }
+                c == game.golden && (blinkOn || !game.goldenBlinking) ->
+                    withStyle(SpanStyle(color = Gold)) { append("$$") }
                 else -> withStyle(SpanStyle(color = Dim.copy(alpha = 0.35f))) { append(" .") }
             }
         }
@@ -373,7 +376,12 @@ private fun gameScreen(game: SnakeGame, cursor: String) = buildAnnotatedString {
     when (game.status) {
         Status.READY -> append("> ARROWS/WASD/SWIPE TO START $cursor")
         Status.RUNNING -> when (game.rage) {
-            Rage.NONE -> append("> PAUSE: SPACE / TAP  $cursor")
+            Rage.NONE ->
+                if (game.bonusFlash > 0) {
+                    withStyle(SpanStyle(color = Gold)) { append("> $$ +${SnakeGame.GOLDEN_POINTS} BONUS $$  $cursor") }
+                } else {
+                    append("> PAUSE: SPACE / TAP  $cursor")
+                }
             Rage.WARNING -> withStyle(SpanStyle(color = Warning)) { append("> !! HEATING UP...  $cursor") }
             Rage.ACTIVE -> withStyle(SpanStyle(color = Danger)) { append("> !!! RAGE MODE !!!  $cursor") }
         }
