@@ -65,7 +65,7 @@ private val BootLines = listOf(
     "SNAKE-OS v1.0",
     "memory check ........ 640K OK",
     "loading snake.exe ... done",
-		"made by choduck ...... pgj babo",
+		"made by Bjy .... done",
     "",
 )
 
