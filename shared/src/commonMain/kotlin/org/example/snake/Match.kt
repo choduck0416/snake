@@ -64,6 +64,10 @@ class Match(
             while (true) {
                 delay(1000)
                 send("ping")
+                if (phase == Phase.RESULT && !peerGone) {
+                    if (type == MatchType.BATTLE && isHost) sendState()
+                    if (type == MatchType.RACE) sendRace()
+                }
                 val active = phase == Phase.COUNTDOWN || phase == Phase.PLAYING || phase == Phase.RESULT
                 if (active && !peerGone && lastHeard.elapsedNow().inWholeMilliseconds > PEER_TIMEOUT_MS) peerLeft()
             }
@@ -131,7 +135,9 @@ class Match(
             "input" -> if (isHost && type == MatchType.BATTLE && phase == Phase.PLAYING) {
                 dirOf(payload.text("d"))?.let { duel.turn(Side.GUEST, it) }
             }
-            "state" -> if (!isHost && type == MatchType.BATTLE && (phase == Phase.PLAYING || phase == Phase.COUNTDOWN)) {
+            "state" -> if (!isHost && type == MatchType.BATTLE && (phase == Phase.PLAYING || phase == Phase.COUNTDOWN) &&
+                (payload.number("r") ?: round) == round
+            ) {
                 if (phase == Phase.COUNTDOWN) phase = Phase.PLAYING
                 duel.load(payload)
                 if (duel.over) finishBattle()
@@ -202,10 +208,7 @@ class Match(
         while (phase == Phase.PLAYING) {
             delay(duel.tickMillis)
             duel.tick()
-            room.send("state", buildJsonObject {
-                put("from", me)
-                duel.snapshot().forEach { (k, v) -> put(k, v) }
-            })
+            sendState()
             changed()
             if (duel.over) finishBattle()
         }
@@ -233,6 +236,12 @@ class Match(
             sendRace()
         }
     }
+
+    private fun sendState() = room.send("state", buildJsonObject {
+        put("from", me)
+        put("r", round)
+        duel.snapshot().forEach { (k, v) -> put(k, v) }
+    })
 
     private fun sendRace() = send("race") {
         put("r", round)
