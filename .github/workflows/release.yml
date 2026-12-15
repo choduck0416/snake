@@ -56,6 +56,12 @@ jobs:
 
   android:
     runs-on: ubuntu-latest
+    env:
+      SNAKE_VERSION_CODE: ${{ github.run_number }}
+      KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      SNAKE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+      SNAKE_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+      SNAKE_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
@@ -63,16 +69,48 @@ jobs:
           distribution: temurin
           java-version: "25"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build APK
+      - name: Version
         run: |
-          ./gradlew :androidApp:assembleDebug --no-configuration-cache
-          cp androidApp/build/outputs/apk/debug/androidApp-debug.apk Snake.apk
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "SNAKE_VERSION_NAME=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          fi
+      - name: Build
+        run: |
+          mkdir -p out
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > release.jks
+            export SNAKE_KEYSTORE=release.jks
+            ./gradlew :androidApp:bundleRelease :androidApp:assembleRelease --no-configuration-cache
+            cp androidApp/build/outputs/bundle/release/androidApp-release.aab out/Snake.aab
+            cp androidApp/build/outputs/apk/release/androidApp-release.apk out/Snake.apk
+          else
+            echo "::warning::No signing key secrets, building a debug APK only"
+            ./gradlew :androidApp:assembleDebug --no-configuration-cache
+            cp androidApp/build/outputs/apk/debug/androidApp-debug.apk out/Snake.apk
+          fi
+          rm -f release.jks
       - uses: actions/upload-artifact@v4
         with:
           name: snake-android
-          path: Snake.apk
+          path: out/*
       - name: Attach to GitHub Release
         if: startsWith(github.ref, 'refs/tags/')
         uses: softprops/action-gh-release@v2
         with:
-          files: Snake.apk
+          files: out/Snake.apk
+
+  ios:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build for simulator
+        run: |
+          chmod +x gradlew
+          xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -configuration Debug \
+            -sdk iphonesimulator -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO build

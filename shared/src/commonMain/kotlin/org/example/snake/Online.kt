@@ -72,6 +72,10 @@ class Online(
         call("sign_out", buildJsonObject { put("p_token", token) })
     }
 
+    suspend fun deleteAccount(token: String, pass: String) {
+        call("delete_account", buildJsonObject { put("p_token", token); put("p_pass", pass) })
+    }
+
     suspend fun whoami(token: String): String? =
         string(call("whoami", buildJsonObject { put("p_token", token) }))
 

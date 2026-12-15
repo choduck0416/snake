@@ -1,4 +1,12 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
+val keystoreProps = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) file.inputStream().use { load(it) }
+}
+
+fun signing(key: String, env: String): String? = keystoreProps.getProperty(key) ?: System.getenv(env)
 
 plugins {
     alias(libs.plugins.androidApplication)
@@ -28,19 +36,31 @@ android {
     }
 
     defaultConfig {
-        applicationId = "org.example.snake"
+        applicationId = "io.github.choduck0416.snake"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = (System.getenv("SNAKE_VERSION_CODE") ?: "1").toInt()
+        versionName = System.getenv("SNAKE_VERSION_NAME") ?: "1.0.0"
     }
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
     }
+    signingConfigs {
+        val store = signing("storeFile", "SNAKE_KEYSTORE")
+        if (store != null) {
+            create("release") {
+                storeFile = rootProject.file(store)
+                storePassword = signing("storePassword", "SNAKE_KEYSTORE_PASSWORD")
+                keyAlias = signing("keyAlias", "SNAKE_KEY_ALIAS")
+                keyPassword = signing("keyPassword", "SNAKE_KEY_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),

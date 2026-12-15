@@ -80,12 +80,13 @@ private class ScreenShape {
     var portrait = false
 }
 
-private enum class Screen { TITLE, MENU, MODES, GAME, DEAD, AUTH, BOARD, MULTI, JOIN, MATCH }
+private enum class Screen { TITLE, MENU, MODES, GAME, DEAD, AUTH, BOARD, MULTI, JOIN, MATCH, DELETE }
 
 private enum class MenuItem(val label: String) {
     START("START GAME"),
     RANKING("RANKING"),
     LOGOUT("LOGOUT"),
+    DELETE("DELETE ACCOUNT"),
 }
 
 private data class ModeItem(val title: String, val about: String, val mode: Mode?)
@@ -270,6 +271,31 @@ fun App() {
         if (old != null) scope.launch { runCatching { online.signOut(old) } }
     }
 
+    fun deleteAccount() {
+        val current = token ?: return
+        if (passText.length < Online.MIN_PASS) { authNote = "TYPE YOUR PASSWORD"; authError = true; return }
+        busy = true
+        authError = false
+        authNote = "DELETING..."
+        val pass = passText
+        scope.launch {
+            try {
+                online.deleteAccount(current, pass)
+                setLogin(null, null)
+                idText = ""
+                passText = ""
+                authNote = null
+                screen = Screen.TITLE
+            } catch (e: Exception) {
+                authError = true
+                authNote = if ((e as? OnlineException)?.code == "BAD_LOGIN") "WRONG PASSWORD" else errorText(e)
+            } finally {
+                busy = false
+                redraw()
+            }
+        }
+    }
+
     fun openMatch(code: String, side: Side, type: MatchType) {
         match?.leave()
         resultIndex = 0
@@ -323,6 +349,12 @@ fun App() {
                             MenuItem.START -> screen = Screen.MODES
                             MenuItem.RANKING -> openBoard(game.mode)
                             MenuItem.LOGOUT -> logout()
+                            MenuItem.DELETE -> {
+                                passText = ""
+                                authNote = null
+                                authError = false
+                                screen = Screen.DELETE
+                            }
                         }
                     }
                     else -> Unit
@@ -403,6 +435,11 @@ fun App() {
                 Action.BACK -> screen = if (loggedIn()) Screen.MENU else Screen.TITLE
                 else -> Unit
             }
+            Screen.DELETE -> when (a) {
+                Action.OK -> deleteAccount()
+                Action.BACK -> { passText = ""; screen = Screen.MENU }
+                else -> Unit
+            }
             Screen.BOARD -> when (a) {
                 Action.LEFT -> openBoard(Mode.entries[(boardMode.ordinal + Mode.entries.size - 1) % Mode.entries.size])
                 Action.RIGHT -> openBoard(Mode.entries[(boardMode.ordinal + 1) % Mode.entries.size])
@@ -414,7 +451,7 @@ fun App() {
         redraw()
     }
 
-    fun isTyping() = (screen == Screen.AUTH && authIndex <= AUTH_PASS) || screen == Screen.JOIN
+    fun isTyping() = (screen == Screen.AUTH && authIndex <= AUTH_PASS) || screen == Screen.JOIN || screen == Screen.DELETE
 
     fun typeInto(e: KeyEvent): Boolean {
         if (!isTyping() || busy) return false
@@ -422,11 +459,13 @@ fun App() {
         when {
             e.key == Key.Backspace -> when {
                 screen == Screen.JOIN -> codeText = codeText.dropLast(1)
+                screen == Screen.DELETE -> passText = passText.dropLast(1)
                 authIndex == AUTH_ID -> idText = idText.dropLast(1)
                 else -> passText = passText.dropLast(1)
             }
             e.utf16CodePoint < 32 -> return false
             screen == Screen.JOIN -> codeText = RealtimeRoom.cleanCode(codeText + ch)
+            screen == Screen.DELETE -> passText = Online.cleanPass(passText + ch)
             authIndex == AUTH_ID -> idText = Online.cleanName(idText + ch)
             else -> passText = Online.cleanPass(passText + ch)
         }
@@ -524,6 +563,7 @@ fun App() {
         if (isTyping()) {
             val field = when {
                 screen == Screen.JOIN -> 2
+                screen == Screen.DELETE -> 1
                 authIndex == AUTH_ID -> 0
                 else -> 1
             }
@@ -571,6 +611,7 @@ fun App() {
                 Screen.DEAD -> deadScreen(game, deadChoices(), deadIndex, user, cursor)
                 Screen.AUTH -> authScreen(idText, passText, authIndex, authNote, authError, busy, cursor)
                 Screen.BOARD -> boardScreen(board, boardMode, user, cursor)
+                Screen.DELETE -> deleteScreen(user ?: "", passText, authNote, authError, busy, cursor)
             }
         }
         BoxWithConstraints {
@@ -940,6 +981,26 @@ private fun authScreen(
     dim("  PASSWORD: 4-32 CHARACTERS\n\n")
     dim("  TAB/SWIPE: MOVE   ENTER: OK\n")
     dim("  ESC: BACK   MOBILE: TAP TO TYPE\n")
+}
+
+private fun deleteScreen(
+    user: String,
+    pass: String,
+    note: String?,
+    error: Boolean,
+    busy: Boolean,
+    cursor: String,
+) = buildAnnotatedString {
+    prompt(" /delete")
+    colored(Danger, "  === DELETE ACCOUNT ===\n\n")
+    append("  ACCOUNT: $user\n\n")
+    dim("  YOUR ACCOUNT AND ALL SAVED SCORES\n")
+    dim("  WILL BE REMOVED. THIS CANNOT BE UNDONE.\n\n")
+    append("   > PASSWORD: ${"*".repeat(pass.length)}$cursor\n\n")
+    if (busy) note(note) else note(note, error)
+    append("\n")
+    dim("  ENTER: DELETE FOREVER   ESC: CANCEL\n")
+    dim("  MOBILE: TAP TO TYPE\n")
 }
 
 private fun boardScreen(state: BoardState, mode: Mode, user: String?, cursor: String) = buildAnnotatedString {

@@ -154,4 +154,31 @@ grant execute on function public.whoami(text) to anon;
 grant execute on function public.submit_run(text, text, integer) to anon;
 grant execute on function public.leaderboard(text, integer) to anon;
 
+create or replace function public.delete_account(p_token text, p_pass text)
+returns void
+language plpgsql
+security definer
+set search_path = public, extensions
+as $$
+declare
+    pid bigint;
+    hash text;
+begin
+    select p.id, p.pass_hash into pid, hash
+    from sessions s
+    join players p on p.id = s.player_id
+    where s.token = p_token and s.expires_at > now();
+    if pid is null then
+        raise exception 'NO_SESSION';
+    end if;
+    if crypt(p_pass, hash) <> hash then
+        perform pg_sleep(0.5);
+        raise exception 'BAD_LOGIN';
+    end if;
+    delete from players where id = pid;
+end;
+$$;
+
+grant execute on function public.delete_account(text, text) to anon;
+
 notify pgrst, 'reload schema';

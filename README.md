@@ -33,3 +33,7 @@ An account is needed to play. Scores are saved per mode.
 ## Download
 
 Windows / Linux installers are on the Releases page.
+
+## Privacy
+
+https://choduck0416.github.io/snake/privacy.html
