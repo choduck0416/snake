@@ -22,6 +22,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.isAltPressed
 import androidx.compose.ui.input.key.isCtrlPressed
@@ -55,6 +56,7 @@ private val Food = Color(0xFFFFCC33)
 private val Danger = Color(0xFFFF5555)
 private val Warning = Color(0xFFFF9933)
 private val Gold = Color(0xFFFFE14D)
+private val Rival = Color(0xFF4DD8FF)
 
 private val ConsoleText = TextStyle(
     fontFamily = FontFamily.Monospace,
@@ -64,13 +66,7 @@ private val ConsoleText = TextStyle(
     shadow = Shadow(color = Fg.copy(alpha = 0.6f), blurRadius = 8f),
 )
 
-private val BootLines = listOf(
-    "SNAKE-OS v1.0",
-    "memory check ........ 640K OK",
-    "loading snake.exe ... done",
-		"made by Bjy .... done",
-    "",
-)
+private const val Credit = "made by Bjy"
 
 private val Logo = listOf(
     " ____  _   _    _    _  _______ ",
@@ -84,9 +80,13 @@ private class ScreenShape {
     var portrait = false
 }
 
-private enum class Screen { MENU, MODES, GAME, DEAD, AUTH, BOARD }
+private enum class Screen { TITLE, MENU, MODES, GAME, DEAD, AUTH, BOARD, MULTI, JOIN, MATCH }
 
-private enum class MenuItem { START, RANKING, ACCOUNT }
+private enum class MenuItem(val label: String) {
+    START("START GAME"),
+    RANKING("RANKING"),
+    LOGOUT("LOGOUT"),
+}
 
 private data class ModeItem(val title: String, val about: String, val mode: Mode?)
 
@@ -95,8 +95,14 @@ private val ModeItems = listOf(
     ModeItem("NO WALLS", "EDGES WRAP AROUND.", Mode.NO_WALL),
     ModeItem("SPEED", "STARTS FAST. RAGE ANY TIME.", Mode.SPEED),
     ModeItem("MAZE", "DODGE THE BLOCKS.", Mode.MAZE),
-    ModeItem("MULTIPLAYER", "1 VS 1 ONLINE. COMING SOON.", null),
+    ModeItem("MULTIPLAYER", "PLAY 1 VS 1 WITH A FRIEND.", null),
 )
+
+private enum class MultiItem(val label: String, val about: String) {
+    BATTLE("CREATE BATTLE ROOM", "ONE BOARD. HIT THE RIVAL, YOU LOSE."),
+    RACE("CREATE RACE ROOM", "SAME FOOD, 60 SECONDS. MOST POINTS WIN."),
+    JOIN("JOIN ROOM", "ENTER YOUR FRIEND'S ROOM CODE."),
+}
 
 private enum class DeadChoice(val label: String, val plain: String) {
     SAVE("YES, SAVE", "SAVE"),
@@ -135,28 +141,33 @@ fun App() {
     val online = remember { Online() }
     val scope = rememberCoroutineScope()
 
-    var screen by remember { mutableStateOf(Screen.MENU) }
+    var token by remember { mutableStateOf(loadSetting("token")) }
+    var user by remember { mutableStateOf(loadSetting("user")) }
+
+    var screen by remember { mutableStateOf(if (token != null && user != null) Screen.MENU else Screen.TITLE) }
     var menuIndex by remember { mutableStateOf(0) }
     var menuNote by remember { mutableStateOf<String?>(null) }
     var modeIndex by remember { mutableStateOf(0) }
-    var modeNote by remember { mutableStateOf<String?>(null) }
+    var multiIndex by remember { mutableStateOf(0) }
     var deadIndex by remember { mutableStateOf(0) }
 
-    var token by remember { mutableStateOf(loadSetting("token")) }
-    var user by remember { mutableStateOf(loadSetting("user")) }
     var idText by remember { mutableStateOf(loadSetting("user") ?: "") }
     var passText by remember { mutableStateOf("") }
     var authIndex by remember { mutableStateOf(AUTH_ID) }
     var authNote by remember { mutableStateOf<String?>(null) }
     var authError by remember { mutableStateOf(false) }
-    var pendingSave by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
 
     var boardMode by remember { mutableStateOf(Mode.CLASSIC) }
     var board by remember { mutableStateOf<BoardState>(BoardState.Loading) }
 
+    var codeText by remember { mutableStateOf("") }
+    var joinNote by remember { mutableStateOf<String?>(null) }
+    var match by remember { mutableStateOf<Match?>(null) }
+    var matchVersion by remember { mutableStateOf(0) }
+    var resultIndex by remember { mutableStateOf(0) }
+
     var frame by remember { mutableStateOf(0) }
-    var bootShown by remember { mutableStateOf(0) }
     var cursorOn by remember { mutableStateOf(true) }
     val focus = remember { FocusRequester() }
     val fieldFocus = remember { FocusRequester() }
@@ -164,7 +175,7 @@ fun App() {
 
     fun redraw() { frame++ }
 
-    fun menuItems() = MenuItem.entries
+    fun loggedIn() = token != null && user != null
 
     fun setLogin(newToken: String?, newUser: String?) {
         token = newToken
@@ -173,13 +184,19 @@ fun App() {
         saveSetting("user", newUser)
     }
 
-    fun openAuth(save: Boolean, note: String? = null, error: Boolean = false) {
-        pendingSave = save
+    fun openAuth(note: String? = null, error: Boolean = false) {
         passText = ""
         authIndex = if (idText.isEmpty()) AUTH_ID else AUTH_PASS
         authNote = note
         authError = error
         screen = Screen.AUTH
+    }
+
+    fun sessionExpired(e: Exception) {
+        match?.leave()
+        match = null
+        setLogin(null, null)
+        openAuth(note = errorText(e), error = true)
     }
 
     fun openBoard(mode: Mode, submit: Boolean = false) {
@@ -195,12 +212,8 @@ fun App() {
                 val entries = online.top(mode)
                 if (boardMode == mode) board = BoardState.Loaded(entries)
             } catch (e: Exception) {
-                if ((e as? OnlineException)?.code == "NO_SESSION") {
-                    setLogin(null, null)
-                    openAuth(save = true, note = errorText(e), error = true)
-                } else if (boardMode == mode) {
-                    board = BoardState.Error(errorText(e))
-                }
+                if ((e as? OnlineException)?.code == "NO_SESSION") sessionExpired(e)
+                else if (boardMode == mode) board = BoardState.Error(errorText(e))
             }
         }
     }
@@ -235,13 +248,9 @@ fun App() {
                 val name = runCatching { online.whoami(newToken) }.getOrNull() ?: id
                 setLogin(newToken, name)
                 passText = ""
-                if (pendingSave) {
-                    pendingSave = false
-                    openBoard(game.mode, submit = true)
-                } else {
-                    menuNote = "WELCOME, $name"
-                    screen = Screen.MENU
-                }
+                menuIndex = 0
+                menuNote = "WELCOME, $name"
+                screen = Screen.MENU
             } catch (e: Exception) {
                 authError = true
                 authNote = errorText(e)
@@ -256,39 +265,101 @@ fun App() {
         val old = token
         setLogin(null, null)
         passText = ""
-        menuNote = "LOGGED OUT"
+        menuNote = null
+        screen = Screen.TITLE
         if (old != null) scope.launch { runCatching { online.signOut(old) } }
+    }
+
+    fun openMatch(code: String, side: Side, type: MatchType) {
+        match?.leave()
+        resultIndex = 0
+        val m = Match(scope, code, side, type, user ?: "PLAYER") { matchVersion++ }
+        match = m
+        screen = Screen.MATCH
+        m.start()
+    }
+
+    fun closeMatch() {
+        match?.leave()
+        match = null
+        screen = Screen.MULTI
+    }
+
+    fun onMatchAction(m: Match, a: Action) {
+        when (m.phase) {
+            Phase.CONNECTING, Phase.WAITING, Phase.FAILED ->
+                if (a == Action.BACK || (a == Action.OK && m.phase == Phase.FAILED)) closeMatch()
+            Phase.COUNTDOWN, Phase.PLAYING -> when (a) {
+                Action.UP -> m.input(Dir.UP)
+                Action.DOWN -> m.input(Dir.DOWN)
+                Action.LEFT -> m.input(Dir.LEFT)
+                Action.RIGHT -> m.input(Dir.RIGHT)
+                Action.BACK -> closeMatch()
+                else -> Unit
+            }
+            Phase.RESULT -> when (a) {
+                Action.UP, Action.DOWN, Action.NEXT -> resultIndex = 1 - resultIndex
+                Action.RETRY -> m.rematch()
+                Action.BACK -> closeMatch()
+                Action.OK -> if (resultIndex == 0 && !m.peerGone) m.rematch() else closeMatch()
+                else -> Unit
+            }
+        }
     }
 
     fun onAction(a: Action) {
         if (busy) return
+        if (!loggedIn() && screen != Screen.TITLE && screen != Screen.AUTH) screen = Screen.TITLE
         when (screen) {
+            Screen.TITLE -> if (a == Action.OK) openAuth()
             Screen.MENU -> {
-                val items = menuItems()
+                val items = MenuItem.entries
                 when (a) {
                     Action.UP -> menuIndex = (menuIndex + items.size - 1) % items.size
                     Action.DOWN, Action.NEXT -> menuIndex = (menuIndex + 1) % items.size
                     Action.OK -> {
                         menuNote = null
                         when (items[menuIndex]) {
-                            MenuItem.START -> { modeNote = null; screen = Screen.MODES }
+                            MenuItem.START -> screen = Screen.MODES
                             MenuItem.RANKING -> openBoard(game.mode)
-                            MenuItem.ACCOUNT -> if (token != null) logout() else openAuth(save = false)
+                            MenuItem.LOGOUT -> logout()
                         }
                     }
                     else -> Unit
                 }
             }
             Screen.MODES -> when (a) {
-                Action.UP -> { modeIndex = (modeIndex + ModeItems.size - 1) % ModeItems.size; modeNote = null }
-                Action.DOWN, Action.NEXT -> { modeIndex = (modeIndex + 1) % ModeItems.size; modeNote = null }
+                Action.UP -> modeIndex = (modeIndex + ModeItems.size - 1) % ModeItems.size
+                Action.DOWN, Action.NEXT -> modeIndex = (modeIndex + 1) % ModeItems.size
                 Action.OK -> {
                     val mode = ModeItems[modeIndex].mode
-                    if (mode != null) startGame(mode) else modeNote = "MULTIPLAYER IS NOT OPEN YET"
+                    if (mode != null) startGame(mode) else screen = Screen.MULTI
                 }
                 Action.BACK -> screen = Screen.MENU
                 else -> Unit
             }
+            Screen.MULTI -> {
+                val items = MultiItem.entries
+                when (a) {
+                    Action.UP -> multiIndex = (multiIndex + items.size - 1) % items.size
+                    Action.DOWN, Action.NEXT -> multiIndex = (multiIndex + 1) % items.size
+                    Action.OK -> when (items[multiIndex]) {
+                        MultiItem.BATTLE -> openMatch(RealtimeRoom.newCode(), Side.HOST, MatchType.BATTLE)
+                        MultiItem.RACE -> openMatch(RealtimeRoom.newCode(), Side.HOST, MatchType.RACE)
+                        MultiItem.JOIN -> { codeText = ""; joinNote = null; screen = Screen.JOIN }
+                    }
+                    Action.BACK -> screen = Screen.MODES
+                    else -> Unit
+                }
+            }
+            Screen.JOIN -> when (a) {
+                Action.OK ->
+                    if (codeText.length == RealtimeRoom.CODE_LENGTH) openMatch(codeText, Side.GUEST, MatchType.BATTLE)
+                    else joinNote = "THE CODE HAS ${RealtimeRoom.CODE_LENGTH} CHARACTERS"
+                Action.BACK -> screen = Screen.MULTI
+                else -> Unit
+            }
+            Screen.MATCH -> match?.let { onMatchAction(it, a) } ?: run { screen = Screen.MULTI }
             Screen.GAME -> when {
                 game.status == Status.OVER -> if (a == Action.OK) showDeath()
                 else -> when (a) {
@@ -310,9 +381,7 @@ fun App() {
                     Action.RETRY -> startGame()
                     Action.BACK -> screen = Screen.MENU
                     Action.OK -> when (choices[deadIndex]) {
-                        DeadChoice.SAVE ->
-                            if (token != null) openBoard(game.mode, submit = true)
-                            else openAuth(save = true, note = "LOGIN OR SIGN UP TO SAVE")
+                        DeadChoice.SAVE -> openBoard(game.mode, submit = true)
                         DeadChoice.RETRY -> startGame()
                         DeadChoice.MENU -> screen = Screen.MENU
                     }
@@ -331,7 +400,7 @@ fun App() {
                     AUTH_PASS, AUTH_LOGIN -> authenticate(signUp = false)
                     AUTH_SIGNUP -> authenticate(signUp = true)
                 }
-                Action.BACK -> if (pendingSave) { pendingSave = false; screen = Screen.DEAD } else screen = Screen.MENU
+                Action.BACK -> screen = if (loggedIn()) Screen.MENU else Screen.TITLE
                 else -> Unit
             }
             Screen.BOARD -> when (a) {
@@ -345,23 +414,27 @@ fun App() {
         redraw()
     }
 
-    fun typeInto(e: androidx.compose.ui.input.key.KeyEvent): Boolean {
-        if (screen != Screen.AUTH || busy || authIndex > AUTH_PASS) return false
+    fun isTyping() = (screen == Screen.AUTH && authIndex <= AUTH_PASS) || screen == Screen.JOIN
+
+    fun typeInto(e: KeyEvent): Boolean {
+        if (!isTyping() || busy) return false
         val ch = e.utf16CodePoint.toChar()
         when {
-            e.key == Key.Backspace ->
-                if (authIndex == AUTH_ID) idText = idText.dropLast(1) else passText = passText.dropLast(1)
+            e.key == Key.Backspace -> when {
+                screen == Screen.JOIN -> codeText = codeText.dropLast(1)
+                authIndex == AUTH_ID -> idText = idText.dropLast(1)
+                else -> passText = passText.dropLast(1)
+            }
             e.utf16CodePoint < 32 -> return false
+            screen == Screen.JOIN -> codeText = RealtimeRoom.cleanCode(codeText + ch)
             authIndex == AUTH_ID -> idText = Online.cleanName(idText + ch)
             else -> passText = Online.cleanPass(passText + ch)
         }
         authNote = null
+        joinNote = null
         return true
     }
 
-    LaunchedEffect(Unit) {
-        while (bootShown < BootLines.size) { delay(220); bootShown++ }
-    }
     LaunchedEffect(Unit) {
         while (true) { delay(500); cursorOn = !cursorOn }
     }
@@ -369,7 +442,12 @@ fun App() {
         val saved = token ?: return@LaunchedEffect
         try {
             val name = online.whoami(saved)
-            if (name == null) setLogin(null, null) else setLogin(saved, name)
+            if (name == null) {
+                setLogin(null, null)
+                screen = Screen.TITLE
+            } else {
+                setLogin(saved, name)
+            }
         } catch (_: Exception) {
         }
     }
@@ -422,8 +500,7 @@ fun App() {
             }
             .pointerInput(Unit) {
                 detectTapGestures {
-                    if (screen == Screen.AUTH && authIndex <= AUTH_PASS) fieldFocus.requestFocus()
-                    else onAction(Action.OK)
+                    if (isTyping()) fieldFocus.requestFocus() else onAction(Action.OK)
                 }
             }
             .pointerInput(Unit) {
@@ -444,20 +521,29 @@ fun App() {
             .safeContentPadding()
             .padding(16.dp),
     ) {
-        if (screen == Screen.AUTH && authIndex <= AUTH_PASS) {
-            val onId = authIndex == AUTH_ID
+        if (isTyping()) {
+            val field = when {
+                screen == Screen.JOIN -> 2
+                authIndex == AUTH_ID -> 0
+                else -> 1
+            }
             BasicTextField(
-                value = if (onId) idText else passText,
+                value = when (field) { 0 -> idText; 1 -> passText; else -> codeText },
                 onValueChange = {
-                    if (onId) idText = Online.cleanName(it) else passText = Online.cleanPass(it)
+                    when (field) {
+                        0 -> idText = Online.cleanName(it)
+                        1 -> passText = Online.cleanPass(it)
+                        else -> codeText = RealtimeRoom.cleanCode(it)
+                    }
                     authNote = null
+                    joinNote = null
                 },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.None,
+                    capitalization = if (field == 2) KeyboardCapitalization.Characters else KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
-                    keyboardType = if (onId) KeyboardType.Ascii else KeyboardType.Password,
-                    imeAction = if (onId) ImeAction.Next else ImeAction.Done,
+                    keyboardType = if (field == 1) KeyboardType.Password else KeyboardType.Ascii,
+                    imeAction = if (field == 0) ImeAction.Next else ImeAction.Done,
                 ),
                 keyboardActions = KeyboardActions(
                     onNext = { onAction(Action.OK) },
@@ -468,31 +554,37 @@ fun App() {
         }
 
         val text = remember(
-            frame, cursorOn, bootShown, screen, menuIndex, menuNote, modeIndex, modeNote, deadIndex,
+            frame, cursorOn, screen, menuIndex, menuNote, modeIndex, multiIndex, deadIndex,
             user, idText, passText, authIndex, authNote, authError, busy, board, boardMode,
+            codeText, joinNote, matchVersion, resultIndex, match,
         ) {
             val cursor = if (cursorOn) "█" else " "
             when (screen) {
-                Screen.MENU -> menuScreen(bootShown, menuItems(), menuIndex, user, menuNote, cursor)
-                Screen.MODES -> modesScreen(modeIndex, modeNote, cursor)
+                Screen.TITLE -> titleScreen(cursor, shape.portrait)
+                Screen.MENU -> menuScreen(MenuItem.entries, menuIndex, user, menuNote, cursor)
+                Screen.MODES -> modesScreen(modeIndex, cursor)
+                Screen.MULTI -> multiScreen(multiIndex, cursor)
+                Screen.JOIN -> joinScreen(codeText, joinNote, cursor)
+                Screen.MATCH -> match?.let { matchScreen(it, user ?: "", resultIndex, cursorOn, cursor) }
+                    ?: AnnotatedString("")
                 Screen.GAME -> gameScreen(game, cursorOn, cursor)
                 Screen.DEAD -> deadScreen(game, deadChoices(), deadIndex, user, cursor)
-                Screen.AUTH -> authScreen(
-                    idText, passText, authIndex, authNote, authError, busy,
-                    if (pendingSave) game.score else null, cursor,
-                )
+                Screen.AUTH -> authScreen(idText, passText, authIndex, authNote, authError, busy, cursor)
                 Screen.BOARD -> boardScreen(board, boardMode, user, cursor)
             }
         }
         BoxWithConstraints {
             shape.portrait = maxHeight > maxWidth
-            if (shape.portrait) TerminalText(text, ConsoleText, fitCols = 40, fitRows = 34)
-            else TerminalText(text, ConsoleText)
+            val center = screen == Screen.TITLE
+            if (shape.portrait) TerminalText(text, ConsoleText, fitCols = 40, fitRows = 34, center = center)
+            else TerminalText(text, ConsoleText, center = center)
         }
     }
 }
 
 private fun AnnotatedString.Builder.dim(s: String) = withStyle(SpanStyle(color = Dim)) { append(s) }
+
+private fun AnnotatedString.Builder.colored(color: Color, s: String) = withStyle(SpanStyle(color = color)) { append(s) }
 
 private fun AnnotatedString.Builder.prompt(arg: String = "") = append("C:\\GAMES> snake.exe$arg\n\n")
 
@@ -501,34 +593,38 @@ private fun AnnotatedString.Builder.choice(selected: Boolean, label: String) {
 }
 
 private fun AnnotatedString.Builder.note(text: String?, error: Boolean = false) {
-    if (text == null) append("\n") else withStyle(SpanStyle(color = if (error) Danger else Food)) { append("  $text\n") }
+    if (text == null) append("\n") else colored(if (error) Danger else Food, "  $text\n")
+}
+
+private fun centered(s: String, width: Int): String {
+    val pad = ((width - s.length) / 2).coerceAtLeast(0)
+    return " ".repeat(pad) + s
+}
+
+private fun titleScreen(cursor: String, portrait: Boolean) = buildAnnotatedString {
+    val width = Logo.maxOf { it.length }
+    Logo.forEach { append("$it\n") }
+    append("\n\n\n")
+    append(centered("> LOGIN / SIGN UP $cursor", width))
+    append("\n\n")
+    dim(centered(if (portrait) "TAP TO START" else "PRESS ENTER", width))
+    append("\n\n\n\n")
+    dim(centered(Credit, width))
 }
 
 private fun menuScreen(
-    bootShown: Int,
     items: List<MenuItem>,
     index: Int,
     user: String?,
     note: String?,
     cursor: String,
 ) = buildAnnotatedString {
-    dim(BootLines.take(bootShown).joinToString("\n"))
-    if (bootShown < BootLines.size) return@buildAnnotatedString
-    append("\n")
     prompt()
     Logo.forEach { append("  $it\n") }
     append("\n")
     dim("  PLAYER: ")
-    if (user != null) append("$user\n") else dim("GUEST\n")
-    append("\n")
-    items.forEachIndexed { i, item ->
-        val label = when (item) {
-            MenuItem.START -> "START GAME"
-            MenuItem.RANKING -> "RANKING"
-            MenuItem.ACCOUNT -> if (user != null) "LOGOUT" else "LOGIN / SIGN UP"
-        }
-        choice(i == index, label)
-    }
+    append("${user ?: ""}\n\n")
+    items.forEachIndexed { i, item -> choice(i == index, item.label) }
     append("\n")
     note(note)
     append("\n")
@@ -536,22 +632,191 @@ private fun menuScreen(
     append("> $cursor")
 }
 
-private fun modesScreen(index: Int, note: String?, cursor: String) = buildAnnotatedString {
+private fun modesScreen(index: Int, cursor: String) = buildAnnotatedString {
     prompt(" /mode")
     append("  === SELECT GAME MODE ===\n\n")
     ModeItems.forEachIndexed { i, item ->
-        val label = if (item.mode == null) "${item.title}  [LOCKED]" else item.title
+        choice(i == index, if (item.mode == null) "${item.title}  [ONLINE]" else item.title)
+    }
+    append("\n")
+    dim("  ${ModeItems[index].about}\n\n\n")
+    dim("  TAB/SWIPE: SELECT   ENTER/TAP: PLAY\n")
+    dim("  ESC: BACK\n\n")
+    append("> $cursor")
+}
+
+private fun multiScreen(index: Int, cursor: String) = buildAnnotatedString {
+    prompt(" /multi")
+    append("  === MULTIPLAYER ===\n\n")
+    MultiItem.entries.forEachIndexed { i, item -> choice(i == index, item.label) }
+    append("\n")
+    dim("  ${MultiItem.entries[index].about}\n\n\n")
+    dim("  TAB/SWIPE: SELECT   ENTER/TAP: OK\n")
+    dim("  ESC: BACK\n\n")
+    append("> $cursor")
+}
+
+private fun joinScreen(code: String, note: String?, cursor: String) = buildAnnotatedString {
+    prompt(" /join")
+    append("  === JOIN ROOM ===\n\n")
+    dim("  ASK YOUR FRIEND FOR THE ROOM CODE\n\n")
+    append("     CODE: ")
+    colored(Food, code)
+    append("$cursor\n\n")
+    note(note, error = true)
+    append("\n")
+    dim("  ENTER: JOIN   ESC: BACK\n")
+    dim("  MOBILE: TAP TO TYPE\n")
+}
+
+private fun AnnotatedString.Builder.board(
+    width: Int,
+    height: Int,
+    draw: AnnotatedString.Builder.(Cell) -> Unit,
+) {
+    val edge = "+" + "-".repeat(width * 2) + "+\n"
+    dim(edge)
+    for (y in 0 until height) {
+        dim("|")
+        for (x in 0 until width) draw(Cell(x, y))
+        dim("|\n")
+    }
+    dim(edge)
+}
+
+private fun AnnotatedString.Builder.emptyCell() = colored(Dim.copy(alpha = 0.35f), " .")
+
+private fun matchScreen(m: Match, me: String, resultIndex: Int, blinkOn: Boolean, cursor: String) = buildAnnotatedString {
+    prompt(" /${m.type.id} ${m.code}")
+    when (m.phase) {
+        Phase.CONNECTING -> {
+            append("  === ${m.type.title} ===\n\n")
+            append("  CONNECTING TO ROOM ${m.code}...\n\n\n")
+            dim("  ESC: CANCEL\n\n")
+            append("> $cursor")
+        }
+        Phase.WAITING -> {
+            append("  === ${m.type.title} ===\n\n")
+            dim("  ROOM CODE\n\n")
+            colored(Food, "        ${m.code.toList().joinToString(" ")}\n\n")
+            dim("  SHARE THIS CODE WITH A FRIEND.\n")
+            dim("  THEY PICK JOIN ROOM AND TYPE IT.\n\n")
+            append("  WAITING FOR RIVAL... $cursor\n\n\n")
+            dim("  ESC: CLOSE ROOM\n")
+        }
+        Phase.FAILED -> {
+            append("  === ${m.type.title} ===\n\n")
+            colored(Danger, "  ${m.note ?: "SOMETHING WENT WRONG"}\n\n\n")
+            dim("  ENTER/ESC/TAP: BACK\n\n")
+            append("> $cursor")
+        }
+        Phase.COUNTDOWN, Phase.PLAYING ->
+            if (m.type == MatchType.BATTLE) battleView(m, me, cursor) else raceView(m, me, blinkOn, cursor)
+        Phase.RESULT -> resultView(m, me, resultIndex, cursor)
+    }
+}
+
+private fun AnnotatedString.Builder.versus(me: String, myScore: Int, rival: String, rivalScore: Int) {
+    append(" ")
+    append(me.take(8))
+    append(" ${myScore.toString().padStart(3, '0')}")
+    dim("  vs  ")
+    colored(Rival, rival.take(8))
+    colored(Rival, " ${rivalScore.toString().padStart(3, '0')}")
+}
+
+private fun AnnotatedString.Builder.battleView(m: Match, me: String, cursor: String) {
+    val duel = m.duel
+    val mine = duel.snake(m.side)
+    val theirs = duel.snake(m.rivalSide)
+    val mineSet = mine.toHashSet()
+    val theirSet = theirs.toHashSet()
+    versus(me, duel.score(m.side), m.peerName, duel.score(m.rivalSide))
+    append("\n")
+    board(duel.width, duel.height) { c ->
         when {
-            i == index && item.mode == null -> dim("     > $label\n")
-            else -> choice(i == index, label)
+            c == mine.firstOrNull() -> append("@@")
+            c == theirs.firstOrNull() -> colored(Rival, "@@")
+            c in mineSet -> append("[]")
+            c in theirSet -> colored(Rival, "()")
+            c == duel.food -> colored(Food, "<>")
+            else -> emptyCell()
         }
     }
     append("\n")
-    dim("  ${ModeItems[index].about}\n\n")
-    note(note, error = true)
+    if (m.phase == Phase.COUNTDOWN) {
+        colored(Food, "> STARTING IN ${m.countdown}...  ")
+        dim("YOU: ")
+        append("[]@@")
+    } else {
+        append("> DON'T HIT ")
+        colored(Rival, "()@@")
+        append("  $cursor")
+    }
+}
+
+private fun AnnotatedString.Builder.raceView(m: Match, me: String, blinkOn: Boolean, cursor: String) {
+    val g = m.race
+    val body = g.snake.toHashSet()
+    val head = g.snake.first()
+    versus(me, g.score, m.peerName, m.peerScore)
+    dim("  TIME ")
+    append("${(m.raceLeftMs / 1000).toString().padStart(2)}\n")
+    board(g.width, g.height) { c ->
+        when {
+            c == head && g.status == Status.OVER -> colored(Danger, "XX")
+            c == head -> append("@@")
+            c in body -> append("[]")
+            c == g.food -> colored(Food, "<>")
+            c == g.golden && (blinkOn || !g.goldenBlinking) -> colored(Gold, "$$")
+            else -> emptyCell()
+        }
+    }
     append("\n")
-    dim("  TAB/SWIPE: SELECT   ENTER/TAP: PLAY\n")
-    dim("  ESC: BACK\n\n")
+    when {
+        m.phase == Phase.COUNTDOWN -> colored(Food, "> STARTING IN ${m.countdown}...  SAME FOOD")
+        m.raceDone -> {
+            append("> DONE: ${g.score}  ")
+            if (!m.peerDone) colored(Rival, "RIVAL STILL PLAYING")
+            append(" $cursor")
+        }
+        else -> append("> EAT MORE THAN ${m.peerName.take(8)}  $cursor")
+    }
+}
+
+private fun AnnotatedString.Builder.resultView(m: Match, me: String, index: Int, cursor: String) {
+    val (title, color) = when (m.result) {
+        MatchResult.WIN -> "Y O U   W I N" to Fg
+        MatchResult.LOSE -> "Y O U   L O S E" to Danger
+        else -> "D R A W" to Food
+    }
+    withStyle(SpanStyle(color = color)) {
+        append("  +------------------------------+\n")
+        append("  |                              |\n")
+        append("  |${centered(title, 30).padEnd(30)}|\n")
+        append("  |                              |\n")
+        append("  +------------------------------+\n")
+    }
+    append("\n")
+    val mine = if (m.type == MatchType.BATTLE) m.duel.score(m.side) else m.race.score
+    val theirs = if (m.type == MatchType.BATTLE) m.duel.score(m.rivalSide) else m.peerScore
+    append("  ${m.type.title}\n")
+    versus(me, mine, m.peerName, theirs)
+    append("\n")
+    dim("  SERIES  ")
+    append("${m.wins} - ${m.losses}\n\n")
+    note(m.note, error = true)
+    when {
+        m.peerGone -> append("\n")
+        m.meReady -> colored(Food, "  WAITING FOR RIVAL TO ACCEPT...\n")
+        m.peerReady -> colored(Rival, "  RIVAL WANTS A REMATCH!\n")
+        else -> append("\n")
+    }
+    append("\n")
+    if (m.peerGone) dim("       REMATCH\n") else choice(index == 0, "REMATCH")
+    choice(index == 1 || m.peerGone, "LEAVE")
+    append("\n")
+    dim("  ENTER/TAP: OK   R: REMATCH   ESC: LEAVE\n\n")
     append("> $cursor")
 }
 
@@ -564,7 +829,7 @@ private fun gameScreen(game: SnakeGame, blinkOn: Boolean, cursor: String) = buil
     append(" SCORE ${game.score.toString().padStart(4, '0')}")
     append("  HIGH ${game.highScore.toString().padStart(4, '0')}")
     append("  SPEED ${game.speed}")
-    if (game.rage == Rage.ACTIVE) withStyle(SpanStyle(color = Danger)) { append(" !!") }
+    if (game.rage == Rage.ACTIVE) colored(Danger, " !!")
     append("\n")
 
     val edge = if (open) "+" + "- ".repeat(game.width) + "+\n" else "+" + "-".repeat(game.width * 2) + "+\n"
@@ -575,19 +840,17 @@ private fun gameScreen(game: SnakeGame, blinkOn: Boolean, cursor: String) = buil
         for (x in 0 until game.width) {
             val c = Cell(x, y)
             when {
-                c == head && game.status == Status.OVER ->
-                    withStyle(SpanStyle(color = Danger)) { append("XX") }
+                c == head && game.status == Status.OVER -> colored(Danger, "XX")
                 c == head -> when (game.rage) {
                     Rage.NONE -> append("@@")
-                    Rage.WARNING -> withStyle(SpanStyle(color = Warning)) { append("@@") }
-                    Rage.ACTIVE -> withStyle(SpanStyle(color = Danger)) { append("@@") }
+                    Rage.WARNING -> colored(Warning, "@@")
+                    Rage.ACTIVE -> colored(Danger, "@@")
                 }
                 c in body -> append("[]")
                 c in game.walls -> dim("██")
-                c == game.food -> withStyle(SpanStyle(color = Food)) { append("<>") }
-                c == game.golden && (blinkOn || !game.goldenBlinking) ->
-                    withStyle(SpanStyle(color = Gold)) { append("$$") }
-                else -> withStyle(SpanStyle(color = Dim.copy(alpha = 0.35f))) { append(" .") }
+                c == game.food -> colored(Food, "<>")
+                c == game.golden && (blinkOn || !game.goldenBlinking) -> colored(Gold, "$$")
+                else -> emptyCell()
             }
         }
         dim("$side\n")
@@ -599,20 +862,17 @@ private fun gameScreen(game: SnakeGame, blinkOn: Boolean, cursor: String) = buil
         Status.READY -> append("> ARROWS/WASD/SWIPE TO START $cursor")
         Status.RUNNING -> when (game.rage) {
             Rage.NONE ->
-                if (game.bonusFlash > 0) {
-                    withStyle(SpanStyle(color = Gold)) { append("> $$ +${SnakeGame.GOLDEN_POINTS} BONUS $$  $cursor") }
-                } else {
-                    append("> PAUSE: SPACE / TAP  $cursor")
-                }
-            Rage.WARNING -> withStyle(SpanStyle(color = Warning)) { append("> !! HEATING UP...  $cursor") }
-            Rage.ACTIVE -> withStyle(SpanStyle(color = Danger)) { append("> !!! RAGE MODE !!!  $cursor") }
+                if (game.bonusFlash > 0) colored(Gold, "> $$ +${SnakeGame.GOLDEN_POINTS} BONUS $$  $cursor")
+                else append("> PAUSE: SPACE / TAP  $cursor")
+            Rage.WARNING -> colored(Warning, "> !! HEATING UP...  $cursor")
+            Rage.ACTIVE -> colored(Danger, "> !!! RAGE MODE !!!  $cursor")
         }
         Status.PAUSED -> {
             append("> *** PAUSED ***\n")
             dim("  SPACE/TAP: RESUME   ESC: MENU  ")
             append(cursor)
         }
-        Status.OVER -> withStyle(SpanStyle(color = Danger)) { append("> GAME OVER  $cursor") }
+        Status.OVER -> colored(Danger, "> GAME OVER  $cursor")
     }
 }
 
@@ -639,7 +899,7 @@ private fun deadScreen(
     append("     SPEED  ${game.speed.toString().padStart(4)}\n\n")
     if (DeadChoice.SAVE in choices) {
         append("  SAVE YOUR SCORE?\n")
-        if (user != null) dim("  AS $user\n\n") else dim("  LOGIN REQUIRED\n\n")
+        dim("  AS ${user ?: ""}\n\n")
     } else {
         append("  TRY AGAIN?\n\n")
     }
@@ -658,12 +918,10 @@ private fun authScreen(
     note: String?,
     error: Boolean,
     busy: Boolean,
-    saving: Int?,
     cursor: String,
 ) = buildAnnotatedString {
     prompt(" /login")
-    append("  === LOGIN / SIGN UP ===\n\n")
-    if (saving != null) dim("  SCORE ${saving.toString().padStart(4, '0')} WILL BE SAVED\n\n") else append("\n")
+    append("  === LOGIN / SIGN UP ===\n\n\n")
 
     fun field(i: Int, label: String, value: String) {
         val mark = if (i == index) "> " else "  "
@@ -688,25 +946,19 @@ private fun boardScreen(state: BoardState, mode: Mode, user: String?, cursor: St
     prompt(" /rank")
     append("  === RANKING ===\n\n")
     append("  <  ")
-    withStyle(SpanStyle(color = Food)) { append(mode.title.padEnd(9)) }
+    colored(Food, mode.title.padEnd(9))
     append("  >\n\n")
     when (state) {
         BoardState.Loading -> append("  LOADING...\n")
-        BoardState.Disabled -> withStyle(SpanStyle(color = Danger)) { append("  RANKING NOT CONFIGURED\n") }
-        is BoardState.Error -> withStyle(SpanStyle(color = Danger)) {
-            append("  CONNECTION FAILED\n  ${state.message.take(34)}\n")
-        }
+        BoardState.Disabled -> colored(Danger, "  RANKING NOT CONFIGURED\n")
+        is BoardState.Error -> colored(Danger, "  CONNECTION FAILED\n  ${state.message.take(34)}\n")
         is BoardState.Loaded -> {
             dim("  RANK  NAME            SCORE\n")
             dim("  ----  ------------    -----\n")
             if (state.entries.isEmpty()) append("  NO RECORDS YET\n")
             state.entries.forEachIndexed { i, e ->
                 val line = "  ${(i + 1).toString().padStart(4)}  ${e.name.padEnd(Online.MAX_NAME)}    ${e.score.toString().padStart(5)}\n"
-                if (user != null && e.name.equals(user, ignoreCase = true)) {
-                    withStyle(SpanStyle(color = Food)) { append(line) }
-                } else {
-                    append(line)
-                }
+                if (user != null && e.name.equals(user, ignoreCase = true)) colored(Food, line) else append(line)
             }
         }
     }

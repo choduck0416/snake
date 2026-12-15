@@ -27,6 +27,7 @@ class SnakeGame(
     private val random: Random = Random.Default,
     private val rageChance: Int = 100,
     private val goldenChance: Int = 90,
+    private val foodRandom: Random = random,
 ) {
     var width = width; private set
     var height = height; private set
@@ -206,7 +207,7 @@ class SnakeGame(
         return set
     }
 
-    private fun spawnFood(): Cell = freeCells(golden).random(random)
+    private fun spawnFood(): Cell = freeCells(golden).random(foodRandom)
 
     private fun freeCells(also: Cell?): List<Cell> {
         val taken = snake.toHashSet()

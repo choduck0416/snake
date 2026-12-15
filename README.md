@@ -12,9 +12,9 @@ https://choduck0416.github.io/snake/
 - No Walls: edges wrap around
 - Speed: starts fast
 - Maze: blocks on the board
-- Multiplayer: coming soon
+- Multiplayer: 1 vs 1 battle on one board, or a 60 second seed race with the same food
 
-Scores are saved per mode after logging in.
+An account is needed to play. Scores are saved per mode.
 
 ## Run
 

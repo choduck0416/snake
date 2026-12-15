@@ -2,9 +2,11 @@ package org.example.snake
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -23,11 +25,12 @@ fun TerminalText(
     modifier: Modifier = Modifier,
     fitCols: Int = 52,
     fitRows: Int = 28,
+    center: Boolean = false,
 ) {
     val measurer = rememberTextMeasurer()
     val density = LocalDensity.current
 
-    BoxWithConstraints(modifier) {
+    BoxWithConstraints(modifier.fillMaxSize()) {
         val baseCell = remember(style) { measurer.measure("0", style).size }
         val baseLine = with(density) { style.lineHeight.toPx() }
         val scale = minOf(
@@ -57,7 +60,7 @@ fun TerminalText(
         val width = with(density) { (cols * cellW).toDp() }
         val height = with(density) { (lines.size * cellH).toDp() }
 
-        Canvas(Modifier.size(width, height)) {
+        Canvas(Modifier.align(if (center) Alignment.Center else Alignment.TopStart).size(width, height)) {
             var index = 0
             lines.forEachIndexed { row, line ->
                 line.forEachIndexed { col, ch ->
