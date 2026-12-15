@@ -153,3 +153,5 @@ grant execute on function public.sign_out(text) to anon;
 grant execute on function public.whoami(text) to anon;
 grant execute on function public.submit_run(text, text, integer) to anon;
 grant execute on function public.leaderboard(text, integer) to anon;
+
+notify pgrst, 'reload schema';
