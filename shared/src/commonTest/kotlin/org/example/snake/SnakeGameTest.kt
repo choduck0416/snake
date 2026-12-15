@@ -135,3 +135,50 @@ class GoldenTest {
         assertTrue(g.golden != null)
     }
 }
+
+class ModeTest {
+    @Test
+    fun noWallWrapsAround() {
+        val g = SnakeGame(10, 10, Random(1))
+        g.reset(mode = Mode.NO_WALL)
+        g.togglePause()
+        repeat(6) { g.tick() }
+        assertEquals(Status.RUNNING, g.status)
+        assertEquals(0, g.snake.first().x)
+    }
+
+    @Test
+    fun mazeWallsEndGameAndBlockFood() {
+        val g = SnakeGame(24, 16, Random(1))
+        g.reset(mode = Mode.MAZE)
+        assertTrue(g.walls.isNotEmpty())
+        assertTrue(g.food !in g.walls)
+        assertTrue(g.snake.none { it in g.walls })
+        g.togglePause()
+        repeat(2) { g.tick() }
+        g.turn(Dir.UP)
+        repeat(3) { g.tick() }
+        assertEquals(Status.RUNNING, g.status)
+        g.tick()
+        assertEquals(Status.OVER, g.status)
+    }
+
+    @Test
+    fun speedModeStartsFast() {
+        val g = SnakeGame(10, 10, Random(1))
+        g.reset(mode = Mode.SPEED)
+        assertTrue(g.speed > SnakeGame.RAGE_MIN_SPEED)
+        g.reset(mode = Mode.CLASSIC)
+        assertEquals(1, g.speed)
+    }
+
+    @Test
+    fun highScoreIsPerMode() {
+        val g = SnakeGame(10, 10, Random(1))
+        g.reset(mode = Mode.MAZE)
+        assertEquals(0, g.highScore)
+        assertTrue(g.walls.isNotEmpty())
+        g.reset(mode = Mode.CLASSIC)
+        assertTrue(g.walls.isEmpty())
+    }
+}

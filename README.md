@@ -6,6 +6,16 @@ Console-style snake game built with Compose Multiplatform.
 
 https://choduck0416.github.io/snake/
 
+## Modes
+
+- Classic
+- No Walls: edges wrap around
+- Speed: starts fast
+- Maze: blocks on the board
+- Multiplayer: coming soon
+
+Scores are saved per mode after logging in.
+
 ## Run
 
 ```

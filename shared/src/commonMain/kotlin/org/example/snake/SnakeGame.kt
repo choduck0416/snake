@@ -14,6 +14,13 @@ enum class Status { READY, RUNNING, PAUSED, OVER }
 
 enum class Rage { NONE, WARNING, ACTIVE }
 
+enum class Mode(val id: String, val title: String, val startTick: Int, val minTick: Int) {
+    CLASSIC("classic", "CLASSIC", 140, 60),
+    NO_WALL("nowall", "NO WALLS", 140, 60),
+    SPEED("speed", "SPEED", 90, 50),
+    MAZE("maze", "MAZE", 140, 60),
+}
+
 class SnakeGame(
     width: Int = 24,
     height: Int = 16,
@@ -31,8 +38,12 @@ class SnakeGame(
     var eaten: Int = 0; internal set
     var golden: Cell? = null; private set
     var bonusFlash: Long = 0; private set
-    var highScore: Int = 0; private set
     var rage: Rage = Rage.NONE; private set
+    var mode: Mode = Mode.CLASSIC; private set
+    var walls: Set<Cell> = emptySet(); private set
+    val highScore: Int get() = highs[mode] ?: 0
+
+    private val highs = mutableMapOf<Mode, Int>()
 
     private var rageLeft = 0L
     private var goldenLeft = 0L
@@ -42,9 +53,11 @@ class SnakeGame(
 
     init { reset() }
 
-    fun reset(width: Int = this.width, height: Int = this.height) {
+    fun reset(width: Int = this.width, height: Int = this.height, mode: Mode = this.mode) {
         this.width = width
         this.height = height
+        this.mode = mode
+        walls = if (mode == Mode.MAZE) mazeWalls(width, height) else emptySet()
         val cy = height / 2
         snake = listOf(Cell(4, cy), Cell(3, cy), Cell(2, cy))
         dir = Dir.RIGHT
@@ -77,7 +90,7 @@ class SnakeGame(
         }
     }
 
-    private val baseTickMillis: Long get() = (140 - eaten * 2).coerceAtLeast(60).toLong()
+    private val baseTickMillis: Long get() = (mode.startTick - eaten * 2).coerceAtLeast(mode.minTick).toLong()
 
     val speed: Int get() = ((140 - baseTickMillis) / 2 + 1).toInt()
 
@@ -91,15 +104,18 @@ class SnakeGame(
         pending.removeFirstOrNull()?.let { dir = it }
 
         val head = snake.first()
-        val next = Cell(head.x + dir.dx, head.y + dir.dy)
+        val next = if (mode == Mode.NO_WALL) {
+            Cell((head.x + dir.dx + width) % width, (head.y + dir.dy + height) % height)
+        } else {
+            Cell(head.x + dir.dx, head.y + dir.dy)
+        }
         val gotGolden = next == golden
         val grows = next == food || gotGolden
         val body = if (grows) snake else snake.dropLast(1)
 
         val hitWall = next.x !in 0 until width || next.y !in 0 until height
-        if (hitWall || next in body) {
-            status = Status.OVER
-            highScore = maxOf(highScore, score)
+        if (hitWall || next in walls || next in body) {
+            finish()
             return
         }
 
@@ -112,14 +128,18 @@ class SnakeGame(
             score++
             eaten++
         }
-        if (snake.size == width * height) {
-            status = Status.OVER
-            highScore = maxOf(highScore, score)
+        if (snake.size == width * height - walls.size) {
+            finish()
             return
         }
         if (next == food) food = spawnFood()
         updateGolden(elapsed)
         updateRage(elapsed)
+    }
+
+    private fun finish() {
+        status = Status.OVER
+        highs[mode] = maxOf(highScore, score)
     }
 
     internal fun placeGolden(cell: Cell) {
@@ -172,10 +192,25 @@ class SnakeGame(
         const val BONUS_FLASH_MS = 1000L
     }
 
+    private fun mazeWalls(w: Int, h: Int): Set<Cell> {
+        val set = mutableSetOf<Cell>()
+        val top = h / 4
+        val bottom = h - 1 - h / 4
+        for (x in w / 4..w - 1 - w / 4) {
+            set += Cell(x, top)
+            set += Cell(x, bottom)
+        }
+        val mid = w / 2
+        for (y in 0..top - 2) set += Cell(mid, y)
+        for (y in bottom + 2 until h) set += Cell(mid, y)
+        return set
+    }
+
     private fun spawnFood(): Cell = freeCells(golden).random(random)
 
     private fun freeCells(also: Cell?): List<Cell> {
         val taken = snake.toHashSet()
+        taken += walls
         if (also != null) taken += also
         return (0 until width * height)
             .map { Cell(it % width, it / width) }
